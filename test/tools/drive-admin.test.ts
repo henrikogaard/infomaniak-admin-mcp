@@ -311,12 +311,12 @@ describe("kDrive admin tools", () => {
     const requests: RecordedRequest[] = [];
     mockKdriveAdminFetch(requests);
 
-    const result = (await getDriveStatisticsTool.handler({
+    const result = (await getDriveStatisticsTool.handler(getDriveStatisticsTool.inputSchema.parse({
       drive_id: 55,
       statistic: caseData.statistic,
       export: caseData.export,
-      query: { from: "2026-01-01" },
-    })) as {
+      query: { from: "2026-01-01", until: "2026-01-02" },
+    }))) as {
       endpoint: string;
       data: Record<string, unknown>;
     };
@@ -325,7 +325,10 @@ describe("kDrive admin tools", () => {
     expect(result.data).toMatchObject({ rows: [] });
     expect(requests.map((request) => request.method)).toEqual(["GET"]);
     expect(requests[0]?.url).toContain(caseData.expectedPath);
-    expect(requests[0]?.url).toContain("from=2026-01-01");
+    const params = new URL(requests[0]!.url).searchParams;
+    expect(params.get("from")).toBe("1767225600");
+    expect(params.get("until")).toBe("1767312000");
+    if (caseData.statistic === "activities") expect(params.get("metric")).toBe("users");
   });
 
   it("lists kDrive file access collections without mutating state", async () => {

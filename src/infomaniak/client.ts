@@ -26,6 +26,8 @@ export type QueryValue =
   | ReadonlyArray<string | number | boolean>;
 
 export interface RequestOptions {
+  /** Keep cursor metadata alongside data for paginated endpoints. */
+  includeEnvelope?: boolean;
   query?: Record<string, QueryValue | undefined>;
   body?: unknown;
   headers?: Record<string, string>;
@@ -62,15 +64,26 @@ export class PublicApiClient {
     options: RequestOptions = {},
   ): Promise<T> {
     const safePath = assertSafePublicRequestPath(path);
-    const url = buildUrl(PUBLIC_BASE_URL, safePath, options.query);
-    assertResolvedUrlMatchesPath(url, PUBLIC_BASE_URL, safePath);
+    const { origin, token } = safePath.startsWith("/api/v4/")
+      ? kchatTarget()
+      : { origin: PUBLIC_BASE_URL, token: this.token };
+    const url = buildUrl(origin, safePath, options.query);
+    assertResolvedUrlMatchesPath(url, origin, safePath);
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.token}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/json",
       ...(options.headers ?? {}),
     };
     return sendRequest<T>(this.rateLimiter, method, url, headers, options);
   }
+}
+
+function kchatTarget(): { origin: string; token: string } {
+  const { KCHAT_TEAM_NAME: team, KCHAT_TOKEN: token } = loadConfig();
+  if (!team || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(team) || !token) {
+    throw new Error("Set KCHAT_TEAM_NAME to the kChat team slug and KCHAT_TOKEN to its API token.");
+  }
+  return { origin: `https://${team.toLowerCase()}.kchat.infomaniak.com`, token };
 }
 
 export class ManagerApiClient {
@@ -155,7 +168,7 @@ async function sendRequest<T>(
       throw mapHttpError(response.status, parsed, { method, path: url });
     }
     correlatedLog.debug({ status: response.status }, "API call success");
-    return readPayload<T>(parsed);
+    return options.includeEnvelope ? (parsed as T) : readPayload<T>(parsed);
   } catch (err) {
     if (err instanceof InfomaniakError) {
       throw err;

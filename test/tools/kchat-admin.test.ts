@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetConfigCache } from "../../src/config.js";
 
 import {
   getKchatBotTool,
@@ -28,9 +29,39 @@ interface RecordedRequest {
 describe("kChat governance tools", () => {
   const originalFetch = globalThis.fetch;
 
+  beforeEach(() => {
+    vi.stubEnv("KCHAT_TEAM_NAME", "sample-team");
+    vi.stubEnv("KCHAT_TOKEN", "sample-chat-token");
+    _resetConfigCache();
+  });
+
   afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetConfigCache();
     globalThis.fetch = originalFetch;
     _resetConfirmationTokens();
+  });
+
+  it("requires a configured kChat team and uses its dedicated token", async () => {
+    const request = vi.fn(async () => Response.json([]));
+    globalThis.fetch = request;
+    vi.stubEnv("KCHAT_TEAM_NAME", "");
+    _resetConfigCache();
+    const defaults = listKchatBotsTool.inputSchema.parse({});
+    await expect(listKchatBotsTool.handler(defaults)).rejects.toThrow(/KCHAT_TEAM_NAME/);
+    expect(request).not.toHaveBeenCalled();
+    vi.stubEnv("KCHAT_TEAM_NAME", "sample-team");
+    vi.stubEnv("KCHAT_TOKEN", "");
+    _resetConfigCache();
+    await expect(listKchatBotsTool.handler(defaults)).rejects.toThrow(/KCHAT_TOKEN/);
+    expect(request).not.toHaveBeenCalled();
+    vi.stubEnv("KCHAT_TOKEN", "sample-chat-token");
+    _resetConfigCache();
+    await listKchatBotsTool.handler({ page: 2, per_page: 15 });
+    expect(request).toHaveBeenCalledWith(
+      "https://sample-team.kchat.infomaniak.com/api/v4/bots?page=2&per_page=15",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer sample-chat-token" }) }),
+    );
   });
 
   it("lists channels, team channels, groups, bots, commands, and roles for admin review", async () => {
@@ -58,7 +89,7 @@ describe("kChat governance tools", () => {
         if (url.endsWith("/api/v4/groups")) return ok([{ id: "g-1" }]);
         if (url.endsWith("/api/v4/teams/team-1/groups"))
           return ok([{ id: "g-1" }]);
-        if (url.endsWith("/api/v4/bots")) return ok([{ id: "bot-1" }]);
+        if (url.includes("/api/v4/bots?")) return ok([{ id: "bot-1" }]);
         if (url.endsWith("/api/v4/bots/bot-1"))
           return ok({ id: "bot-1", username: "ops-bot" });
         if (url.includes("/api/v4/commands?")) return ok([{ id: "cmd-1" }]);
@@ -116,6 +147,8 @@ describe("kChat governance tools", () => {
       item: Record<string, unknown>;
     };
 
+    expect(requests.every(({ url }) => new URL(url).origin === "https://sample-team.kchat.infomaniak.com")).toBe(true);
+    expect(requests.some(({ url }) => url.endsWith("/api/v4/bots?page=0&per_page=60"))).toBe(true);
     expect(channels.items).toHaveLength(1);
     expect(teamChannels.items).toHaveLength(1);
     expect(groups.items).toHaveLength(1);

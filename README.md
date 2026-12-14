@@ -13,7 +13,7 @@ nothing changes until you approve it.
 
 ## Table of contents
 
-- [User vs Admin Scope](#user-vs-admin-scope) · [Admin Scope](#admin-scope) · [1.0 Launch Status](#10-launch-status) · [Breaking defaults](#breaking-defaults)
+- [User vs Admin Scope](#user-vs-admin-scope) · [Admin Scope](#admin-scope) · [Version 2.0.0](#version-200) · [Breaking defaults](#breaking-defaults)
 - [Services](#services) · [Capability Matrix](#capability-matrix) · [Backend & Protocol Matrix](#backend--protocol-matrix)
 - [API Reference](#api-reference) · [Use Cases](#use-cases) · [Quick Start](#quick-start)
 - [Environment Variables](#environment-variables) · [Architecture](#architecture) · [All Tools](#all-tools)
@@ -30,14 +30,16 @@ out of scope.
 
 The full boundary list is included below.
 
-## 1.0 Launch Status
+## Version 2.0.0
 
-`@henrikogard/infomaniak-admin-mcp` is published as version `2.0.0`.
+This branch targets `2.0.0`. Check `npm view @henrikogard/infomaniak-admin-mcp version`
+for the current npm release. Before publication, use the source build below.
 
-The current tree is npm-first: TypeScript strict, Vitest tests, build,
-and the package dry-run are the release checks. It has been exercised against a
-real Infomaniak account during development, and the remaining API caveats are
-documented in the [API Reference](#api-reference) section below.
+CI runs type checks, tests and a production audit on Node.js 22.9.0 and 24.
+Run `node test/verify-package.mjs` after `npm ci` to pack the server, install
+the tarball in a temporary project, audit the installed dependencies and check
+the MCP version and available tools over stdio. This check uses the npm
+registry and a dummy token. It makes no Infomaniak requests.
 
 ## Breaking defaults
 
@@ -52,6 +54,26 @@ variables below if they still need the previous behaviour.
 | HTTP transport | No bearer token, no Host/Origin checks, any bind address | Bearer token required; Host/Origin checked; loopback bind only | Set `MCP_HTTP_TOKEN` and keep `MCP_HTTP_HOST` on loopback, or set `MCP_HTTP_ALLOW_REMOTE=true` |
 | Audit log path | `./logs/infomaniak-mcp-audit.jsonl` (cwd-relative) | `$HOME/.infomaniak-admin-mcp/audit.jsonl` | Set `INFOMANIAK_AUDIT_LOG_PATH` if you need a different location |
 | Failed audit writes | Logged to stderr; the mutation continued | Mutating calls fail closed if the audit log cannot be written | Keep the audit path writable, or set `INFOMANIAK_AUDIT_LOG_ENABLED=false` only if you accept no audit trail |
+
+### API migration
+
+- kChat governance and generic `/api/v4/` requests use the team host. Provide
+  `KCHAT_TEAM_NAME` and a separate `KCHAT_TOKEN`. Bot pages start at zero.
+- Public Cloud and Swiss Backup inventory use `account_id`. Supply the intended
+  organization explicitly when several accounts are available.
+- `infomaniak_list_drive_files` now uses the [v3 directory API](https://developer.infomaniak.com/docs/api/get/3/drive/%7Bdrive_id%7D/files/%7Bfile_id%7D/files).
+  Omit `parent_id` for the root. Use `per_page` from 5 to 1000 and pass the
+  returned `cursor` while `has_more` is true. Only the initial `page: 1` is accepted.
+  File type and timestamps can be null.
+- `infomaniak_get_drive_statistics` defaults to the last 24 hours. Set
+  `query.from` and `query.until` in Unix seconds or ISO format. For sizes,
+  `query.metrics` takes an array of `files`, `trash` or `versions` and defaults
+  to `["files"]`. For activities, `query.metric` takes `users` (default),
+  `devices` or `shared_files`. Both accept `query.interval` in hours (1–720).
+- The browser integration is now an optional peer. Default npm installations
+  omit its native dependencies, so `auto` is unavailable in those installs.
+  Keep browser authentication disabled unless you have separately reviewed
+  the optional dependency tree.
 
 Optional hardening that is off by default:
 
@@ -546,7 +568,7 @@ No credentials are persisted by the server.
 | Mail, DNS, domains, drive, backups, URL shortener, AI | Bearer token | Mostly documented public API coverage. |
 | Site, database, and application admin writes | Manager session | Confirmed writes routed through the manager-backed API. |
 | Node.js hosting actions | Manager session | App lifecycle, logs, thumbnails, and job history. |
-| kChat governance | Manager session | Admin/team/channel control only; no personal chat workflows. |
+| kChat governance | Team bearer token | Admin, team and channel control on the configured team host. |
 
 ### Operational notes
 
@@ -1038,7 +1060,7 @@ Minimal local shell setup:
 
 ```bash
 export INFOMANIAK_API_TOKEN="paste-your-token-here"
-npx -y @henrikogard/infomaniak-admin-mcp
+npx -y @henrikogard/infomaniak-admin-mcp@2.0.0
 ```
 
 The server starts in **read-only** mode with session-cookie auth **disabled**.
@@ -1075,6 +1097,8 @@ export INFOMANIAK_AUDIT_LOG_PATH="$HOME/.infomaniak-admin-mcp/audit.jsonl"
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `INFOMANIAK_API_TOKEN` | Yes | - | Bearer token for `api.infomaniak.com` |
+| `KCHAT_TEAM_NAME` | kChat only | - | Team slug in `<team>.kchat.infomaniak.com` |
+| `KCHAT_TOKEN` | kChat only | - | Dedicated token with the required team permissions |
 | `INFOMANIAK_AUTH_MODE` | No | `disabled` | `disabled` skips manager-private endpoints. `manual` uses `INFOMANIAK_SASESSION` and `INFOMANIAK_XSRF_TOKEN`. `auto` reads session cookies from a local browser profile. Session-cookie auth is opt-in and grants a full account session beyond the API token's scopes. |
 | `INFOMANIAK_SASESSION` | No | - | Manager session cookie for manual mode |
 | `INFOMANIAK_XSRF_TOKEN` | No | - | Manager XSRF cookie for manual mode |
@@ -1103,11 +1127,11 @@ export INFOMANIAK_AUDIT_LOG_PATH="$HOME/.infomaniak-admin-mcp/audit.jsonl"
 
 ## Quick Start
 
-### 1. Install
+### 1. Install after publication
 
 ```bash
-npm install @henrikogard/infomaniak-admin-mcp
-npx -y @henrikogard/infomaniak-admin-mcp
+npm install @henrikogard/infomaniak-admin-mcp@2.0.0
+npx -y @henrikogard/infomaniak-admin-mcp@2.0.0
 ```
 
 ### 2. Build from source
@@ -1124,12 +1148,12 @@ The built server entry point is `./dist/index.js`.
 
 ### 3. Get your credentials
 
-Two distinct credentials are needed because Infomaniak exposes both public and
-manager-private surfaces:
+Use the public API token for the default setup. Additional credentials depend on the tools you enable.
 
 | API | Auth | Purpose |
 |---|---|---|
-| `api.infomaniak.com/{1,2}/...` | **Bearer token** | Read-mostly admin data, including profile, products, mail, drive, DNS, domains, and billing |
+| `api.infomaniak.com/{1,2,3}/...` | **Bearer token** | Read-mostly admin data, including profile, products, mail, drive, DNS, domains, and billing |
+| `<team>.kchat.infomaniak.com/api/v4/...` | **kChat token** | Team governance |
 | `manager.infomaniak.com/proxy/...` | **SASESSION cookie + CSRF token** | Writes on manager-private admin surfaces, including web hosting and Node.js apps |
 
 #### 1. Bearer token (required)
@@ -1178,7 +1202,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
   "mcpServers": {
     "infomaniak-admin": {
       "command": "npx",
-      "args": ["-y", "@henrikogard/infomaniak-admin-mcp"],
+      "args": ["-y", "@henrikogard/infomaniak-admin-mcp@2.0.0"],
       "env": {
         "INFOMANIAK_API_TOKEN": "paste-your-token-here"
       }
@@ -1194,7 +1218,7 @@ Restart Claude Desktop to pick up the change.
 ```bash
 claude mcp add infomaniak \
   -e INFOMANIAK_API_TOKEN=paste-your-token-here \
-  -- npx -y @henrikogard/infomaniak-admin-mcp
+  -- npx -y @henrikogard/infomaniak-admin-mcp@2.0.0
 ```
 
 ### 5. Verify the server
@@ -1416,7 +1440,7 @@ small read-only sanity pass.
 | Tool | Annotation | Purpose |
 |---|---|---|
 | `infomaniak_list_drives` | read-only | All kDrives the account has access to (with quota). |
-| `infomaniak_list_drive_files` | read-only | Files / subfolders of a drive root or any folder, paginated. |
+| `infomaniak_list_drive_files` | read-only | Files and subfolders, paginated with `cursor` and `has_more`. |
 | `infomaniak_list_drive_share_links` | read-only | Share-link inventory for admin exposure review. |
 | `infomaniak_get_drive_share_link` | read-only | Share-link settings for one kDrive file or folder. |
 | `infomaniak_list_drive_file_access_users` | read-only | User access entries for a kDrive file or folder. |
@@ -1527,8 +1551,9 @@ small read-only sanity pass.
   `tools/list` and rejected in `tools/call`. Set `INFOMANIAK_ALLOW_WRITES=true`
   to opt in to writes. Optional `INFOMANIAK_TOOL_ALLOW` and
   `INFOMANIAK_TOOL_DENY` lists are also enforced at call time.
-- The server runs locally over stdio by default, so credentials stay on your
-  machine. HTTP mode requires `MCP_HTTP_TOKEN`, checks `Host` and `Origin`,
+- The server runs locally over stdio by default. It sends authentication to
+  the configured services and returns results to your MCP client. HTTP mode
+  requires `MCP_HTTP_TOKEN`, checks `Host` and `Origin`,
   and refuses a non-loopback bind unless `MCP_HTTP_ALLOW_REMOTE=true`.
 - `INFOMANIAK_API_TOKEN` is read from the process environment and used only
   against `api.infomaniak.com`.

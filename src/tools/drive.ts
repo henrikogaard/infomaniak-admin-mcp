@@ -19,16 +19,16 @@ const DriveSchema = z.object({
 const DriveFileSchema = z.object({
   id: z.number(),
   name: z.string(),
-  type: z.string(),
+  type: z.string().nullable(),
   status: z.string().optional(),
   visibility: z.string().optional(),
   drive_id: z.number().optional(),
   depth: z.number().optional(),
   parent_id: z.number().nullable().optional(),
   created_by: z.number().nullable().optional(),
-  created_at: z.number().optional(),
-  added_at: z.number().optional(),
-  last_modified_at: z.number().optional(),
+  created_at: z.number().nullish(),
+  added_at: z.number().nullish(),
+  last_modified_at: z.number().nullish(),
   color: z.string().nullable().optional(),
 });
 
@@ -92,13 +92,15 @@ const ListDriveFilesInput = z.object({
     .nonnegative()
     .optional()
     .describe("Folder id to list inside. Omit to list the drive's root."),
-  per_page: z.number().int().min(1).max(200).default(50),
-  page: z.number().int().min(1).default(1),
+  per_page: z.number().int().min(5).max(1000).default(50),
+  cursor: z.string().min(1).optional().describe("Cursor from the previous response."),
+  page: z.literal(1).optional().describe("Only page 1 is supported. Use cursor for subsequent pages."),
 });
 
 const ListDriveFilesOutput = z.object({
   drive_id: z.number(),
-  page: z.number(),
+  cursor: z.string().nullish(),
+  has_more: z.boolean(),
   per_page: z.number(),
   count: z.number(),
   files: z.array(DriveFileSchema),
@@ -107,7 +109,7 @@ const ListDriveFilesOutput = z.object({
 export const listDriveFilesTool = defineTool({
   name: "infomaniak_list_drive_files",
   description:
-    "List files and subfolders of a kDrive root or a specific folder. Supports pagination.",
+    "List files and subfolders of a kDrive root or a specific folder. Use per_page (5–1000) and pass the returned cursor for subsequent pages.",
   inputSchema: ListDriveFilesInput,
   outputSchema: ListDriveFilesOutput,
   annotations: {
@@ -117,17 +119,20 @@ export const listDriveFilesTool = defineTool({
   },
   handler: async (input) => {
     const client = new PublicApiClient();
-    const path =
-      input.parent_id !== undefined
-        ? `/2/drive/${input.drive_id}/files/${input.parent_id}/files`
-        : `/2/drive/${input.drive_id}/files`;
-    const files = await client.request<Array<unknown>>("GET", path, {
-      query: { page: input.page, per_page: input.per_page },
+    const path = `/3/drive/${input.drive_id}/files/${input.parent_id ?? 1}/files`;
+    const page = await client.request<{
+      data: unknown[];
+      cursor?: string | null;
+      has_more?: boolean;
+    }>("GET", path, {
+      query: { limit: input.per_page, cursor: input.cursor },
+      includeEnvelope: true,
     });
-    const parsed = files.map((f) => DriveFileSchema.parse(f));
+    const parsed = page.data.map((f) => DriveFileSchema.parse(f));
     return {
       drive_id: input.drive_id,
-      page: input.page,
+      cursor: page.cursor,
+      has_more: page.has_more ?? Boolean(page.cursor),
       per_page: input.per_page,
       count: parsed.length,
       files: parsed,

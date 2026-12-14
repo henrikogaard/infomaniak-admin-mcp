@@ -187,6 +187,12 @@ const DriveStatisticSchema = z.enum([
   "share_links",
 ]);
 
+const StatisticsTime = z.union([z.number(), z.string()]).transform((value) =>
+  typeof value === "string" && !/^\d+$/u.test(value)
+    ? Math.floor(Date.parse(value) / 1000)
+    : Number(value),
+).pipe(z.number().int().nonnegative());
+
 const DriveStatisticsInput = DriveInput.extend({
   statistic: DriveStatisticSchema.describe("Statistic family to fetch."),
   export: z
@@ -194,9 +200,16 @@ const DriveStatisticsInput = DriveInput.extend({
     .default(false)
     .describe("Use the export endpoint when available."),
   query: z
-    .record(z.union([z.string(), z.number(), z.boolean()]))
+    .object({
+      from: StatisticsTime.nullish(),
+      until: StatisticsTime.nullish(),
+      interval: z.coerce.number().int().min(1).max(720).optional(),
+      metrics: z.array(z.enum(["files", "trash", "versions"])).min(1).optional(),
+      metric: z.enum(["devices", "shared_files", "users"]).optional(),
+    })
+    .catchall(z.union([z.string(), z.number(), z.boolean()]))
     .optional()
-    .describe("Optional query parameters such as date range filters."),
+    .describe("Unix seconds or ISO dates. Defaults to the last day, 24-hour intervals, and files or users."),
 });
 
 const DriveShareLinksOutput = z.object({
@@ -666,11 +679,19 @@ export const getDriveStatisticsTool = defineTool({
       input.export ?? false,
     );
     const client = new PublicApiClient();
-    const data = await client.request<unknown>(
-      "GET",
-      endpoint,
-      input.query ? { query: input.query } : {},
-    );
+    const { from, until, interval = 24, metrics, metric, ...filters } = input.query ?? {};
+    const end = until ?? Math.floor(Date.now() / 1000);
+    const start = from ?? end - 86400;
+    if (start >= end) throw new Error("Statistics from must be earlier than until.");
+    const data = await client.request<unknown>("GET", endpoint, {
+      query: {
+        ...filters,
+        from: start,
+        until: end,
+        ...(input.statistic === "sizes" && { interval, "metrics[]": metrics ?? ["files"] }),
+        ...(input.statistic === "activities" && { interval, metric: metric ?? "users" }),
+      },
+    });
     return {
       drive_id: input.drive_id,
       statistic: input.statistic,
