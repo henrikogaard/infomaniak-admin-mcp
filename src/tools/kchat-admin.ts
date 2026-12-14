@@ -346,7 +346,10 @@ export const listKchatGroupsTool = defineTool({
 export const listKchatBotsTool = defineTool({
   name: "infomaniak_list_kchat_bots",
   description: "List kChat bots for admin review.",
-  inputSchema: z.object({}),
+  inputSchema: z.object({
+    page: z.number().int().nonnegative().default(0),
+    per_page: z.number().int().min(1).max(200).default(60),
+  }),
   outputSchema: KchatListOutput,
   annotations: {
     readOnlyHint: true,
@@ -354,8 +357,8 @@ export const listKchatBotsTool = defineTool({
     openWorldHint: true,
   },
   capability: { scope: "admin", risk: "read", confirmationRequired: false },
-  handler: async () => {
-    const items = await readKchatBots();
+  handler: async (input) => {
+    const items = await readKchatBots(input.page, input.per_page);
     return {
       items,
       summary_markdown: renderCollectionSummary("kChat bots", items.length),
@@ -975,9 +978,11 @@ async function readKchatGroups(
   return await client.request<unknown[]>("GET", path);
 }
 
-async function readKchatBots(): Promise<unknown[]> {
+async function readKchatBots(page = 0, perPage = 60): Promise<unknown[]> {
   const client = new PublicApiClient();
-  return await client.request<unknown[]>("GET", "/api/v4/bots");
+  return await client.request<unknown[]>("GET", "/api/v4/bots", {
+    query: { page, per_page: perPage },
+  });
 }
 
 async function readKchatBot(botUserId: string): Promise<unknown> {

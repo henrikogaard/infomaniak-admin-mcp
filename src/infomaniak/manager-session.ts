@@ -43,7 +43,12 @@ export async function loadManagerSession(): Promise<ManagerSession> {
 }
 
 async function loadSessionFromLocalProfile(): Promise<ManagerSession> {
-  const { default: chrome } = await import("chrome-cookies-secure");
+  const { default: chrome } = await import("chrome-cookies-secure").catch(() => {
+    throw new InfomaniakAuthError({
+      message: "The optional browser integration is unavailable",
+      actionable: "Automatic browser authentication is not included in the default installation. Use API token access with INFOMANIAK_AUTH_MODE=disabled.",
+    });
+  });
 
   const profileOverride =
     process.env["CHROME_COOKIES_PATH"] || process.env["CHROME_PROFILE"];

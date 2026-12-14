@@ -33,6 +33,9 @@ const ConfigSchema = z.object({
     .string()
     .min(20, "INFOMANIAK_API_TOKEN looks too short"),
 
+  KCHAT_TEAM_NAME: z.string().optional(),
+  KCHAT_TOKEN: z.string().optional(),
+
   INFOMANIAK_AUTH_MODE: z
     .enum(["auto", "manual", "disabled"])
     .default("disabled"),

@@ -1,6 +1,7 @@
 import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
+import { defaultAccountId } from "../runtime/account-cache.js";
 import { createMutationGuardedHandler } from "../runtime/mutation-guard.js";
 import { recordHistory } from "../runtime/history.js";
 
@@ -17,15 +18,26 @@ const GenericMutationOutput = z
 const PublicCloudIdInput = z.object({ public_cloud_id: z.number().int().positive() });
 const ProjectInput = PublicCloudIdInput.extend({ project_id: z.number().int().positive() });
 const Payload = z.record(z.unknown()).default({});
+const AccountInput = z.object({ account_id: z.number().int().positive().optional() });
+
+async function accountQuery(id?: number) {
+  const accountId = id ?? await defaultAccountId();
+  if (accountId === null) throw new Error("Provide account_id for the Public Cloud organization.");
+  return { query: { account_id: accountId } };
+}
 
 export const listPublicCloudsTool = defineTool({
   name: "infomaniak_list_public_clouds",
   description: "List Public Cloud products available to the current account.",
-  inputSchema: z.object({}),
+  inputSchema: AccountInput,
   outputSchema: z.object({ public_clouds: z.array(z.unknown()) }),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   capability: { scope: "admin", risk: "read", confirmationRequired: false },
-  handler: async () => ({ public_clouds: await new PublicApiClient().request<unknown[]>("GET", "/1/public_clouds") }),
+  handler: async (input) => ({
+    public_clouds: await new PublicApiClient().request<unknown[]>(
+      "GET", "/1/public_clouds", await accountQuery(input.account_id),
+    ),
+  }),
 });
 
 export const getPublicCloudTool = defineTool({
@@ -44,11 +56,15 @@ export const getPublicCloudTool = defineTool({
 export const listPublicCloudAccessesTool = defineTool({
   name: "infomaniak_list_public_cloud_accesses",
   description: "List Public Cloud account accesses.",
-  inputSchema: z.object({}),
+  inputSchema: AccountInput,
   outputSchema: z.object({ accesses: z.unknown() }),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   capability: { scope: "admin", risk: "read", confirmationRequired: false },
-  handler: async () => ({ accesses: await new PublicApiClient().request<unknown>("GET", "/1/public_clouds/accesses") }),
+  handler: async (input) => ({
+    accesses: await new PublicApiClient().request<unknown>(
+      "GET", "/1/public_clouds/accesses", await accountQuery(input.account_id),
+    ),
+  }),
 });
 
 export const getPublicCloudStatusTool = defineTool({

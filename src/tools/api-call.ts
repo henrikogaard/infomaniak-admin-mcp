@@ -62,7 +62,7 @@ const ApiCallOutput = z.union([
 export const apiCallTool = defineTool({
   name: "infomaniak_api_call",
   description:
-    "Escape hatch: call ANY Infomaniak public API endpoint (api.infomaniak.com) when no dedicated tool exists. GET runs immediately. POST/PUT/PATCH/DELETE follow the two-phase commit pattern and are denied unless writes are enabled. Manager-private (/proxy/...) endpoints are NOT reachable through this tool — use a typed tool instead. Paths are normalized; dot-segments and encoded variants are rejected.",
+    "Call a public Infomaniak endpoint when no dedicated tool exists. /api/v4/ uses the configured kChat team and token. Other routes use api.infomaniak.com. GET runs immediately. POST/PUT/PATCH/DELETE require writes enabled and two-phase confirmation. Manager-private routes and unsafe paths are rejected.",
   inputSchema: ApiCallInput,
   outputSchema: ApiCallOutput,
   annotations: {
