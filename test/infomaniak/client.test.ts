@@ -36,6 +36,21 @@ describe("PublicApiClient query encoding", () => {
     expect(url.searchParams.get("lang")).toBe("en");
   });
 
+  it("sends encoded identifiers once and keeps query values separate", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({ result: "success", data: true }),
+    );
+    globalThis.fetch = fetchMock;
+    const path = "/1/mail_hostings/1/mailboxes/sales%25team%40example.com";
+    await new PublicApiClient("test-token").request("GET", path, {
+      query: { page: 2 },
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://api.infomaniak.com${path}?page=2`,
+      expect.anything(),
+    );
+  });
+
   it("rejects public API paths that resolve outside the versioned namespace", async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new Error("fetch should not run");

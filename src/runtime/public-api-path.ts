@@ -1,6 +1,4 @@
-const PUBLIC_PATH_PATTERN = /^(?:\/\d+|\/api\/v4)\/[A-Za-z0-9_/.{}-]+$/u;
 const ALLOWED_PUBLIC_PREFIXES = [/^\/\d+\//u, /^\/api\/v4\//u];
-const MAX_DECODE_ROUNDS = 5;
 
 export class UnsafeApiPathError extends Error {
   constructor(message: string) {
@@ -9,16 +7,12 @@ export class UnsafeApiPathError extends Error {
   }
 }
 
-/**
- * Decode, reject dot-segments and encoded variants, and require a public
- * API path of the form /<version>/<route> that cannot resolve to /proxy.
- * Used by the generic API tool, which stays on the versioned public namespace.
- */
+/** The generic tool takes query parameters separately from the route. */
 export function normalizePublicApiPath(path: string): string {
   const canonical = assertSafePublicRequestPath(path);
-  if (!PUBLIC_PATH_PATTERN.test(canonical)) {
+  if (/[?#;]/u.test(decodeURIComponent(canonical))) {
     throw new UnsafeApiPathError(
-      "path must look like /<version>/<route> or /api/v4/<route>, e.g. '/1/profile' or '/api/v4/channels'",
+      "path must not contain query, fragment, or path parameter delimiters",
     );
   }
   return canonical;
@@ -50,46 +44,38 @@ export function assertSafePublicRequestPath(path: string): string {
   return canonical;
 }
 
-/**
- * Decode percent-encoding, reject NUL/backslashes/empty segments, and reject
- * "." / ".." as path components. Used by both public and manager clients.
- */
+/** Establish segment boundaries before decoding any public or manager identifier. */
 export function canonicalizePath(path: string): string {
   if (typeof path !== "string" || path.length < 2) {
     throw new UnsafeApiPathError("path must be a non-empty absolute path");
   }
-  if (path.includes("\0") || path.includes("\\")) {
-    throw new UnsafeApiPathError("path contains illegal characters");
-  }
   if (!path.startsWith("/") || path.startsWith("//")) {
     throw new UnsafeApiPathError("path must begin with a single '/'");
   }
+  return "/" + path.slice(1).split("/").map(canonicalizeSegment).join("/");
+}
 
-  const decoded = fullyDecode(path);
-  if (decoded.includes("\0") || decoded.includes("\\")) {
-    throw new UnsafeApiPathError("path contains illegal characters");
-  }
-  if (decoded.includes("%")) {
-    throw new UnsafeApiPathError("path contains unresolved percent-encoding");
-  }
-  if (!decoded.startsWith("/") || decoded.startsWith("//")) {
-    throw new UnsafeApiPathError("path must begin with a single '/'");
-  }
-
-  const parts = decoded.split("/");
-  if (parts[0] !== "") {
-    throw new UnsafeApiPathError("path must be absolute");
-  }
-  const segments = parts.slice(1);
-  if (segments.length === 0 || segments.some((segment) => segment.length === 0)) {
+function canonicalizeSegment(raw: string): string {
+  if (!raw) {
     throw new UnsafeApiPathError("path contains empty segments");
   }
-  for (const segment of segments) {
-    if (segment === "." || segment === "..") {
-      throw new UnsafeApiPathError("path must not contain dot segments");
-    }
+  let segment: string;
+  try {
+    segment = decodeURIComponent(raw);
+  } catch {
+    throw new UnsafeApiPathError("path contains malformed percent-encoding");
   }
-  return `/${segments.map((segment) => encodeURIComponent(segment)).join("/")}`;
+  if (segment === "." || segment === "..") {
+    throw new UnsafeApiPathError("path must not contain dot segments");
+  }
+  if (/[/\\\x00-\x1f\x7f]/u.test(segment)) {
+    throw new UnsafeApiPathError("path contains illegal characters");
+  }
+  // A literal percent is data. Another complete escape would be ambiguous.
+  if (/%[0-9a-f]{2}/iu.test(segment)) {
+    throw new UnsafeApiPathError("path contains nested percent-encoding");
+  }
+  return encodeURIComponent(segment);
 }
 
 export function assertResolvedUrlMatchesPath(
@@ -123,21 +109,4 @@ export function assertResolvedUrlMatchesPath(
       "constructed request URL resolved to a different path than requested",
     );
   }
-}
-
-function fullyDecode(path: string): string {
-  let current = path;
-  for (let round = 0; round < MAX_DECODE_ROUNDS; round += 1) {
-    let next: string;
-    try {
-      next = decodeURIComponent(current.replace(/\+/g, "%2B"));
-    } catch {
-      throw new UnsafeApiPathError("path contains malformed percent-encoding");
-    }
-    if (next === current) {
-      return current;
-    }
-    current = next;
-  }
-  throw new UnsafeApiPathError("path encoding is nested too deeply");
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   UnsafeApiPathError,
+  assertResolvedUrlMatchesPath,
   assertSafePublicRequestPath,
   canonicalizePath,
   normalizePublicApiPath,
@@ -14,6 +15,38 @@ describe("public API path normalization", () => {
     expect(normalizePublicApiPath("/2/zones/example.com/records")).toBe(
       "/2/zones/example.com/records",
     );
+  });
+
+  it.each([
+    "/1/mail_hostings/1/mailboxes/alice%40example.com",
+    "/api/v4/users/alice%2Bops%40example.com",
+    "/1/groups/50%25",
+    "/1/groups/Gr%C3%BCn%20Team",
+  ])("preserves a valid identifier in %s", (path) => {
+    const parsed = apiCallTool.inputSchema.parse({ method: "GET", path });
+    expect(parsed.path).toBe(path);
+    expect(assertSafePublicRequestPath(parsed.path)).toBe(path);
+    const origin = "https://api.infomaniak.com";
+    assertResolvedUrlMatchesPath(new URL(parsed.path, origin).href, origin, path);
+  });
+
+  it("preserves an encoded literal percent in a manager path", () => {
+    const path = "/proxy/1/groups/50%25-off";
+    expect(canonicalizePath(path)).toBe(path);
+    const origin = "https://manager.infomaniak.com";
+    assertResolvedUrlMatchesPath(new URL(path, origin).href, origin, path);
+  });
+
+  it("rejects malformed escapes, ambiguous encodings and route delimiters", () => {
+    const rejected = [
+      "bad%", "bad%2", "a%2Fb", "a%252Fb", "a%5Cb", "a%00b",
+      "a?b", "a#b", "a;b", "a%3Fb", "a%23b", "a%3Bb",
+    ];
+    for (const segment of rejected) {
+      expect(() => normalizePublicApiPath(`/1/groups/${segment}`), segment).toThrow(
+        UnsafeApiPathError,
+      );
+    }
   });
 
   it("rejects dot segments and encoded variants", () => {

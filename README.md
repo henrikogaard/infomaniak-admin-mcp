@@ -1511,7 +1511,7 @@ small read-only sanity pass.
 ### Escape hatch (everything else)
 | Tool | Annotation | Purpose |
 |---|---|---|
-| `infomaniak_api_call` | **destructive** | Reach a versioned public API endpoint on `api.infomaniak.com`. GET runs immediately. POST/PUT/PATCH/DELETE require writes to be enabled, follow two-phase commit, and are denied in read-only mode. Paths are normalized; dot-segments, encoded variants, and `/proxy` routes are rejected. |
+| `infomaniak_api_call` | **destructive** | Reach a versioned public API endpoint on `api.infomaniak.com` when writes are enabled. GET runs immediately. POST/PUT/PATCH/DELETE require two-phase confirmation. Encode identifiers once, for example `alice%40example.com` or `50%25`, and pass query parameters separately. The tool rejects dot segments, encoded separators, nested escapes and private `/proxy` routes. |
 
 ## Known Limitations
 
