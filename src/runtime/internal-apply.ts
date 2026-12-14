@@ -1,16 +1,14 @@
-let internalApplyDepth = 0;
+import { AsyncLocalStorage } from "node:async_hooks";
 
-export function isInternalApply(): boolean {
-  return internalApplyDepth > 0;
+const internalApplyContext = new AsyncLocalStorage<string>();
+
+export function isInternalApply(token: string): boolean {
+  return internalApplyContext.getStore() === token;
 }
 
 export async function withInternalApply<T>(
+  token: string,
   fn: () => Promise<T>,
 ): Promise<T> {
-  internalApplyDepth += 1;
-  try {
-    return await fn();
-  } finally {
-    internalApplyDepth -= 1;
-  }
+  return internalApplyContext.run(token, fn);
 }

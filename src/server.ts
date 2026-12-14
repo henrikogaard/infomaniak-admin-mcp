@@ -58,6 +58,17 @@ export async function startMcpServer(): Promise<void> {
 
   if (transportMode === "http" || transportMode === "streamable-http") {
     const httpConfig = loadHttpTransportConfig();
+    if (httpConfig.allowRemote) {
+      logger.warn(
+        {
+          host: httpConfig.bindHost,
+          port: httpConfig.bindPort,
+          allowedHosts: httpConfig.allowedHosts,
+          allowedOrigins: httpConfig.allowedOrigins,
+        },
+        "MCP_HTTP_ALLOW_REMOTE is enabled; the MCP HTTP transport may be reachable from other hosts",
+      );
+    }
     const dnsProtection = {
       enableDnsRebindingProtection: true,
       allowedHosts: httpConfig.allowedHosts,

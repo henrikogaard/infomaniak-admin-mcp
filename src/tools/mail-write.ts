@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
 import {
@@ -8,6 +8,7 @@ import {
 import { recordHistory } from "../runtime/history.js";
 import {
   PasswordSourceFields,
+  passwordSourceFingerprint,
   refinePasswordSources,
   resolvePassword,
 } from "../runtime/secret-input.js";
@@ -94,11 +95,12 @@ export const createMailboxTool = defineTool({
     openWorldHint: true,
   },
   handler: async (input) => {
-    // Keep password out of the fingerprint so corrected passwords can apply.
     const fingerprint = JSON.stringify({
       tool: "infomaniak_create_mailbox",
       mail_hosting_id: input.mail_hosting_id,
       mailbox_name: input.mailbox_name,
+      description: input.description,
+      password_source: passwordSourceFingerprint(input),
     });
 
     if (!input.confirmation_token) {

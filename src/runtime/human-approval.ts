@@ -5,15 +5,47 @@ import { resolveApprovalDir } from "./data-dir.js";
 
 export interface PendingApproval {
   id: string;
-  fingerprint: string;
+  summary: string;
   expiresAt: number;
   createdAt: number;
 }
 
-export function writePendingApproval(record: PendingApproval): void {
+// Only retain target identifiers on disk. The full plan stays in memory.
+function summarizeOperation(fingerprint: string): string {
+  try {
+    const operation = JSON.parse(fingerprint) as Record<string, unknown>;
+    const input = operation["input"] as Record<string, unknown> | undefined;
+    const summary: Record<string, string | number> = {};
+    for (const key of [
+      "tool", "method", "path", "account_id", "user_id", "history_id",
+      "mail_hosting_id", "mailbox_name", "hosting_id", "login", "database_name",
+      "zone", "domain", "fqdn", "site_id", "drive_id", "file_id", "record_id",
+    ]) {
+      const value = operation[key] ?? input?.[key];
+      if (typeof value === "string" || typeof value === "number") {
+        summary[key] = value;
+      }
+    }
+    return JSON.stringify(summary);
+  } catch {
+    return "Operation details unavailable";
+  }
+}
+
+export function writePendingApproval({
+  fingerprint,
+  ...record
+}: Omit<PendingApproval, "summary"> & { fingerprint: string }): void {
   const dir = ensureApprovalDir();
-  const payload = JSON.stringify(record);
+  const payload = JSON.stringify({ ...record, summary: summarizeOperation(fingerprint) });
   writeFileSync(pendingPath(dir, record.id), payload, { encoding: "utf8", mode: 0o600 });
+}
+
+export function clearApproval(id: string): void {
+  if (!isSafeApprovalId(id)) return;
+  const dir = resolveApprovalDir();
+  rmSync(pendingPath(dir, id), { force: true });
+  rmSync(approvedPath(dir, id), { force: true });
 }
 
 export function approvePending(id: string): { ok: true } | { ok: false; reason: string } {
@@ -62,11 +94,13 @@ export function listPendingApprovals(): PendingApproval[] {
     return [];
   }
   const pending: PendingApproval[] = [];
+  const entries = new Set(names);
   for (const name of names) {
     if (!name.endsWith(".pending.json")) {
       continue;
     }
     const id = name.slice(0, -".pending.json".length);
+    if (entries.has(`${id}.approved`)) continue;
     const record = readPending(dir, id);
     if (record && record.expiresAt >= Date.now()) {
       pending.push(record);
@@ -98,7 +132,7 @@ function readPending(dir: string, id: string): PendingApproval | null {
     if (
       parsed &&
       parsed.id === id &&
-      typeof parsed.fingerprint === "string" &&
+      typeof parsed.summary === "string" &&
       typeof parsed.expiresAt === "number"
     ) {
       return parsed;

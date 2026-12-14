@@ -1,4 +1,4 @@
-const PUBLIC_PATH_PATTERN = /^\/\d+\/[A-Za-z0-9_/.{}-]+$/u;
+const PUBLIC_PATH_PATTERN = /^(?:\/\d+|\/api\/v4)\/[A-Za-z0-9_/.{}-]+$/u;
 const ALLOWED_PUBLIC_PREFIXES = [/^\/\d+\//u, /^\/api\/v4\//u];
 const MAX_DECODE_ROUNDS = 5;
 
@@ -18,7 +18,7 @@ export function normalizePublicApiPath(path: string): string {
   const canonical = assertSafePublicRequestPath(path);
   if (!PUBLIC_PATH_PATTERN.test(canonical)) {
     throw new UnsafeApiPathError(
-      "path must look like /<version>/<route>, e.g. '/1/profile' or '/2/zones/example.com/records'",
+      "path must look like /<version>/<route> or /api/v4/<route>, e.g. '/1/profile' or '/api/v4/channels'",
     );
   }
   return canonical;
@@ -41,7 +41,8 @@ export function assertSafePublicRequestPath(path: string): string {
     );
   }
   const segments = canonical.split("/").slice(1);
-  if (segments[0] !== "api" && segments[1] === "proxy") {
+  const routeStart = segments[0] === "api" ? 2 : 1;
+  if (segments[routeStart] === "proxy") {
     throw new UnsafeApiPathError(
       "Manager-private /proxy routes are not reachable through the public API client",
     );

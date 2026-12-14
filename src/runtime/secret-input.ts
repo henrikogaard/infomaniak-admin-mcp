@@ -1,8 +1,18 @@
-import { randomInt } from "node:crypto";
-import { isAbsolute } from "node:path";
-import { readFileSync } from "node:fs";
+import { createHash, randomInt } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import { z } from "zod";
+import { z } from "zod/v3";
+
+import { loadConfig } from "../config.js";
 
 export type PasswordPolicy = "mailbox" | "hosting_user";
 
@@ -10,6 +20,7 @@ const LOWER = "abcdefghijkmnopqrstuvwxyz";
 const UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DIGITS = "23456789";
 const SPECIAL = "!@#$%^&*-_=+";
+const MAX_PASSWORD_FILE_BYTES = 4096;
 
 export const PasswordSourceFields = {
   password: z
@@ -25,14 +36,14 @@ export const PasswordSourceFields = {
     .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u, "password_env must be an environment variable name")
     .optional()
     .describe(
-      "Name of a local environment variable that holds the password. The value is read on the server at apply time.",
+      "Name listed in INFOMANIAK_PASSWORD_ENV_ALLOW. The server reads its value at apply time.",
     ),
   password_file: z
     .string()
     .min(1)
     .optional()
     .describe(
-      "Absolute path to a local file whose entire contents (trimmed) are the password. Read on the server at apply time.",
+      "Absolute path to a regular file inside INFOMANIAK_PASSWORD_FILE_DIR whose trimmed contents are the password. Read on the server at apply time; maximum 4096 bytes.",
     ),
   generate_password: z
     .boolean()
@@ -54,6 +65,28 @@ export function countPasswordSources(input: {
     input.password_file !== undefined,
     input.generate_password === true,
   ].filter(Boolean).length;
+}
+
+export function passwordSourceFingerprint(input: {
+  password?: string | undefined;
+  password_env?: string | undefined;
+  password_file?: string | undefined;
+  generate_password?: boolean | undefined;
+}): string {
+  if (input.generate_password === true) {
+    return "generated";
+  }
+  if (input.password_env !== undefined) {
+    return `env:${input.password_env}`;
+  }
+  if (input.password_file !== undefined) {
+    return `file:${input.password_file}`;
+  }
+  if (input.password !== undefined) {
+    const digest = createHash("sha256").update(input.password).digest("hex");
+    return `inline-sha256:${digest}`;
+  }
+  throw new Error("No password source was provided.");
 }
 
 export function refinePasswordSources(
@@ -87,6 +120,9 @@ export function resolvePassword(
     return { password: generatePassword(policy), generated: true };
   }
   if (input.password_env !== undefined) {
+    if (!loadConfig().INFOMANIAK_PASSWORD_ENV_ALLOW.includes(input.password_env)) {
+      throw new Error("password_env must be listed in INFOMANIAK_PASSWORD_ENV_ALLOW.");
+    }
     const value = process.env[input.password_env];
     if (!value) {
       throw new Error(
@@ -97,10 +133,7 @@ export function resolvePassword(
     return { password: value, generated: false };
   }
   if (input.password_file !== undefined) {
-    if (!isAbsolute(input.password_file)) {
-      throw new Error("password_file must be an absolute path.");
-    }
-    const value = readFileSync(input.password_file, "utf8").trim();
+    const value = readPasswordFile(input.password_file).trim();
     if (value.length === 0) {
       throw new Error("password_file is empty.");
     }
@@ -112,6 +145,88 @@ export function resolvePassword(
     return { password: input.password, generated: false };
   }
   throw new Error("No password source was provided.");
+}
+
+function readPasswordFile(filePath: string): string {
+  if (!isAbsolute(filePath)) {
+    throw new Error("password_file must be an absolute path.");
+  }
+
+  const configuredDirectory = loadConfig().INFOMANIAK_PASSWORD_FILE_DIR;
+  const resolvedFilePath = resolve(filePath);
+  if (!isPathInside(resolvedFilePath, configuredDirectory)) {
+    throw new Error(
+      "password_file must be inside the configured password file directory.",
+    );
+  }
+
+  const pathStat = lstatSync(resolvedFilePath);
+  if (pathStat.isSymbolicLink() || !pathStat.isFile()) {
+    throw new Error("password_file must be a regular file and not a symlink.");
+  }
+  const realDirectory = realpathSync(configuredDirectory);
+  const realFilePath = realpathSync(resolvedFilePath);
+  if (!isPathInside(realFilePath, realDirectory)) {
+    throw new Error(
+      "password_file must be inside the configured password file directory.",
+    );
+  }
+
+  const noFollow = constants.O_NOFOLLOW ?? 0;
+  const nonBlocking = constants.O_NONBLOCK ?? 0;
+  const descriptor = openSync(
+    realFilePath,
+    constants.O_RDONLY | noFollow | nonBlocking,
+  );
+  try {
+    const descriptorStat = fstatSync(descriptor);
+    if (
+      !descriptorStat.isFile() ||
+      descriptorStat.dev !== pathStat.dev ||
+      descriptorStat.ino !== pathStat.ino
+    ) {
+      throw new Error("password_file must remain the same regular file.");
+    }
+    if (descriptorStat.size > MAX_PASSWORD_FILE_BYTES) {
+      throw new Error(
+        `password_file must be at most ${MAX_PASSWORD_FILE_BYTES} bytes.`,
+      );
+    }
+
+    const buffer = Buffer.alloc(MAX_PASSWORD_FILE_BYTES + 1);
+    let bytesRead = 0;
+    while (bytesRead < buffer.length) {
+      const count = readSync(
+        descriptor,
+        buffer,
+        bytesRead,
+        buffer.length - bytesRead,
+        bytesRead,
+      );
+      if (count === 0) {
+        break;
+      }
+      bytesRead += count;
+    }
+    if (bytesRead > MAX_PASSWORD_FILE_BYTES) {
+      throw new Error(
+        `password_file must be at most ${MAX_PASSWORD_FILE_BYTES} bytes.`,
+      );
+    }
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function isPathInside(candidate: string, directory: string): boolean {
+  const pathFromDirectory = relative(directory, candidate);
+  return (
+    pathFromDirectory.length > 0 &&
+    pathFromDirectory !== ".." &&
+    !pathFromDirectory.startsWith(`..${sep}`) &&
+    !isAbsolute(pathFromDirectory)
+  );
 }
 
 export function generatePassword(policy: PasswordPolicy): string {

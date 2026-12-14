@@ -1,6 +1,11 @@
-import { z } from "zod";
+import { isAbsolute } from "node:path";
 
-import { defaultAuditLogPath } from "./runtime/data-dir.js";
+import { z } from "zod/v3";
+
+import {
+  defaultAuditLogPath,
+  defaultPasswordFileDir,
+} from "./runtime/data-dir.js";
 
 const BooleanEnvSchema = z
   .union([z.boolean(), z.enum(["true", "false", "1", "0", "yes", "no"])])
@@ -67,6 +72,13 @@ const ConfigSchema = z.object({
   INFOMANIAK_TOOL_DENY: CsvEnvSchema,
 
   INFOMANIAK_HUMAN_APPROVAL: BooleanEnvSchema.default(false),
+
+  INFOMANIAK_PASSWORD_ENV_ALLOW: CsvEnvSchema,
+
+  INFOMANIAK_PASSWORD_FILE_DIR: z
+    .string()
+    .refine(isAbsolute, "Use an absolute password file directory")
+    .default(defaultPasswordFileDir()),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

@@ -24,3 +24,15 @@ migration notes.
   path and marks a history entry undone only after the reversal applied.
 - Mailbox and FTP/SSH create tools accept `generate_password`, `password_env`,
   or `password_file` as alternatives to a password tool argument.
+- Undo authorizes only the reversing handle in its own async context.
+  The pending command shows the operation and selected target identifiers.
+- Mailbox and FTP/SSH confirmation fingerprints bind the complete operation,
+  including the password source without retaining the plaintext password.
+- `password_env` accepts only names listed in `INFOMANIAK_PASSWORD_ENV_ALLOW`.
+  `password_file` requires a regular file of at most 4096 bytes inside
+  `INFOMANIAK_PASSWORD_FILE_DIR`. Symlink files are rejected.
+- The generic public API tool accepts its documented `/api/v4/` namespace.
+- Upgraded the MCP SDK and Zod package to security-fixed releases; the server
+  uses Zod's v3 compatibility entry point to preserve its existing schemas.
+- Node.js 22.9.0 or newer is now required so the browser-cookie and archive
+  dependency chain can use supported security-fixed releases.

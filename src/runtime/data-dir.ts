@@ -13,6 +13,10 @@ export function defaultApprovalDir(): string {
   return join(defaultDataDir(), "approvals");
 }
 
+export function defaultPasswordFileDir(): string {
+  return join(defaultDataDir(), "secrets");
+}
+
 export function resolveApprovalDir(): string {
   const override = process.env["INFOMANIAK_APPROVAL_DIR"];
   if (override && override.trim().length > 0) {

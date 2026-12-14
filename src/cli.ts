@@ -27,7 +27,7 @@ export function dispatchCli(args: ReadonlyArray<string>): number | null {
     }
     for (const item of pending) {
       process.stdout.write(
-        `${item.id}  expires ${new Date(item.expiresAt).toISOString()}\n`,
+        `${item.id}  ${item.summary}  expires ${new Date(item.expiresAt).toISOString()}\n`,
       );
     }
     return 0;

@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import type { z } from "zod/v3";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 

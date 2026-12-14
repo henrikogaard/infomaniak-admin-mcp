@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
 import {
@@ -8,6 +8,7 @@ import {
 import { recordHistory } from "../runtime/history.js";
 import {
   PasswordSourceFields,
+  passwordSourceFingerprint,
   refinePasswordSources,
   resolvePassword,
 } from "../runtime/secret-input.js";
@@ -152,6 +153,7 @@ export const createHostingUserTool = defineTool({
       login: input.login,
       connection_type: input.connection_type,
       home_directory: input.home_directory,
+      password_source: passwordSourceFingerprint(input),
     });
     if (!input.confirmation_token) {
       const { token, expiresAt } = mintConfirmationToken(fingerprint);

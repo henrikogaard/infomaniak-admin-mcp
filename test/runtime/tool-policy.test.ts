@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { _resetConfigCache } from "../../src/config.js";
 import { runTool } from "../../src/tool-handler.js";
@@ -55,6 +55,12 @@ describe("tool policy", () => {
     expect(isMutatingTool(writeTool)).toBe(true);
     expect(evaluateToolPolicy(readTool)).toEqual({ allowed: true });
     expect(evaluateToolPolicy(writeTool).allowed).toBe(false);
+  });
+
+  it("requires an explicit read-only hint before admitting a tool by default", () => {
+    const unclassified = { ...readTool, annotations: {} };
+    expect(evaluateToolPolicy(unclassified).allowed).toBe(false);
+    expect(filterToolsForClient([unclassified])).toEqual([]);
   });
 
   it("enables writes only after an explicit opt-in", () => {

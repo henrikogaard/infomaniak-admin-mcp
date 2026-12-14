@@ -20,7 +20,7 @@ export async function runReversingTool(
     );
   }
   const applyParams = { ...params, confirmation_token: token };
-  const applied = await withInternalApply(() =>
+  const applied = await withInternalApply(token, () =>
     auditToolExecution(tool, applyParams, () => tool.handler(applyParams)),
   );
   if (isPlanResult(applied)) {

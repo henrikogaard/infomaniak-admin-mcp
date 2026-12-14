@@ -2,6 +2,8 @@
 
 > **Admin tasks for Infomaniak tenant management**
 
+Requires Node.js 22.9.0 or newer.
+
 `infomaniak-admin-mcp` is an admin-focused MCP server for
 Infomaniak tenant operations. It covers mail security and admin, account
 governance, kDrive and domain audits, hosting, DNS, DNSSEC, kChat governance,
@@ -1085,6 +1087,8 @@ export INFOMANIAK_AUDIT_LOG_PATH="$HOME/.infomaniak-admin-mcp/audit.jsonl"
 | `INFOMANIAK_TOOL_DENY` | No | empty | Comma-separated tool names that are always blocked. Deny wins over allow |
 | `INFOMANIAK_HUMAN_APPROVAL` | No | `false` | Require an operator `approve` command before applying a planned write |
 | `INFOMANIAK_APPROVAL_DIR` | No | `$HOME/.infomaniak-admin-mcp/approvals` | Directory for pending/approved apply handles |
+| `INFOMANIAK_PASSWORD_ENV_ALLOW` | No | Empty | Comma-separated names of environment variables available to `password_env` |
+| `INFOMANIAK_PASSWORD_FILE_DIR` | No | `$HOME/.infomaniak-admin-mcp/secrets` | Absolute directory for regular password files up to 4096 bytes. Symlink files are rejected. |
 | `INFOMANIAK_AUDIT_LOG_ENABLED` | No | `true` | Enable append-only audit logging |
 | `INFOMANIAK_AUDIT_LOG_INCLUDE_READS` | No | `true` | Include successful reads in the audit log |
 | `INFOMANIAK_AUDIT_LOG_PATH` | No | `$HOME/.infomaniak-admin-mcp/audit.jsonl` | JSONL audit log path |
@@ -1541,7 +1545,12 @@ small read-only sanity pass.
   `$HOME/.infomaniak-admin-mcp/audit.jsonl`.
 - Mailbox and FTP/SSH create tools accept `generate_password`, `password_env`,
   or `password_file` as alternatives to passing a password as a tool argument.
-  Generated passwords are returned once on apply.
+  Generated passwords are returned once on apply. To use `password_env`, list
+  dedicated variable names in `INFOMANIAK_PASSWORD_ENV_ALLOW`, for example
+  `INFOMANIAK_PASSWORD_ENV_ALLOW=MAILBOX_PASSWORD,HOSTING_PASSWORD`.
+  The server reads the selected source at apply time. `password_file` is limited
+  to a regular, non-symlink file of at most 4096 bytes inside
+  `INFOMANIAK_PASSWORD_FILE_DIR`.
 
 ### Human approval
 
@@ -1554,8 +1563,10 @@ Set `INFOMANIAK_HUMAN_APPROVAL=true` when writes are enabled and the MCP
 client should not be able to apply on its own. In that mode:
 
 1. The plan still returns a handle (`confirmation_token`).
-2. Apply fails until an operator on the **host running the server** runs
-   `infomaniak-admin-mcp approve <handle>` (or `pending` to list waits).
+2. On the **host running the server**, use `infomaniak-admin-mcp pending` to
+   check the tool, available target identifiers and expiry against the plan.
+   The listing omits request bodies and passwords. Run
+   `infomaniak-admin-mcp approve <handle>` to approve the selected plan.
 3. After that file-based approval, the original client can apply that plan
    until the confirmation TTL expires.
 4. Undo's inner reversing call is completed in-process after the outer undo

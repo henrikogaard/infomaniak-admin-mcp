@@ -28,6 +28,7 @@ describe("public API path normalization", () => {
       "/1/foo\\bar",
       "/proxy/2/profile",
       "/1/proxy/secret",
+      "/api/v4/proxy/example",
     ];
     for (const path of rejected) {
       expect(() => normalizePublicApiPath(path), path).toThrow(UnsafeApiPathError);
@@ -45,15 +46,15 @@ describe("public API path normalization", () => {
     expect(assertSafePublicRequestPath("/api/v4/channels")).toBe(
       "/api/v4/channels",
     );
+    expect(normalizePublicApiPath("/api/v4/channels")).toBe(
+      "/api/v4/channels",
+    );
     expect(
       assertSafePublicRequestPath(
         "/1/mail_hostings/1/mailboxes/info/forwarding_addresses/old@example.net",
       ),
     ).toBe(
       "/1/mail_hostings/1/mailboxes/info/forwarding_addresses/old%40example.net",
-    );
-    expect(() => normalizePublicApiPath("/api/v4/channels")).toThrow(
-      UnsafeApiPathError,
     );
   });
 

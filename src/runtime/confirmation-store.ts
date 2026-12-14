@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { loadConfig } from "../config.js";
 
-import { approvePending, isApprovalGranted, writePendingApproval } from "./human-approval.js";
+import { approvePending, clearApproval, isApprovalGranted, writePendingApproval } from "./human-approval.js";
 import { isInternalApply } from "./internal-apply.js";
 
 interface TokenRecord {
@@ -22,7 +22,6 @@ export function mintConfirmationToken(fingerprint: string): {
   const ttlMs = loadConfig().CONFIRMATION_TTL_SECONDS * 1000;
   const token = randomUUID();
   const expiresAt = Date.now() + ttlMs;
-  records.set(token, { token, fingerprint, expiresAt });
   const humanApprovalRequired = loadConfig().INFOMANIAK_HUMAN_APPROVAL;
   if (humanApprovalRequired) {
     writePendingApproval({
@@ -32,6 +31,7 @@ export function mintConfirmationToken(fingerprint: string): {
       createdAt: Date.now(),
     });
   }
+  records.set(token, { token, fingerprint, expiresAt });
   return { token, expiresAt: new Date(expiresAt), humanApprovalRequired };
 }
 
@@ -49,7 +49,7 @@ export function consumeConfirmationToken(
   }
   if (
     loadConfig().INFOMANIAK_HUMAN_APPROVAL &&
-    !isInternalApply() &&
+    !isInternalApply(token) &&
     !isApprovalGranted(token)
   ) {
     throw new Error(
@@ -58,6 +58,9 @@ export function consumeConfirmationToken(
     );
   }
   records.delete(token);
+  if (loadConfig().INFOMANIAK_HUMAN_APPROVAL) {
+    clearApproval(token);
+  }
   return true;
 }
 
@@ -73,6 +76,9 @@ function purgeExpiredTokens(): void {
   for (const [token, record] of records) {
     if (record.expiresAt < now) {
       records.delete(token);
+      if (loadConfig().INFOMANIAK_HUMAN_APPROVAL) {
+        clearApproval(token);
+      }
     }
   }
 }

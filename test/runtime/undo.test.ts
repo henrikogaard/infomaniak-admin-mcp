@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { _resetConfigCache } from "../../src/config.js";
 import {
@@ -69,6 +69,9 @@ describe("runReversingTool", () => {
   });
 
   it("completes a two-phase reversing tool and records audit entries", async () => {
+    process.env["INFOMANIAK_HUMAN_APPROVAL"] = "true";
+    process.env["INFOMANIAK_APPROVAL_DIR"] = directory;
+    _resetConfigCache();
     const result = (await runReversingTool(reverseTool, {
       fqdn: "example.com",
     })) as { status: string; fqdn?: string };

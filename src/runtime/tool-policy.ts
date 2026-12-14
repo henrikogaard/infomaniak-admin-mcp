@@ -1,5 +1,4 @@
 import { loadConfig } from "../config.js";
-import { getToolCapability } from "../tools/capabilities.js";
 import type { ToolDefinition } from "../tools/types.js";
 
 export class ToolPolicyError extends Error {
@@ -22,16 +21,7 @@ export function writesEnabled(): boolean {
 }
 
 export function isMutatingTool(tool: ToolDefinition): boolean {
-  if (tool.annotations?.readOnlyHint === true) {
-    return false;
-  }
-  if (tool.annotations?.readOnlyHint === false) {
-    return true;
-  }
-  if (tool.annotations?.destructiveHint === true) {
-    return true;
-  }
-  return getToolCapability(tool).risk !== "read";
+  return tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint === true;
 }
 
 export function evaluateToolPolicy(
