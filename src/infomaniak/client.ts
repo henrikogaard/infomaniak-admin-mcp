@@ -9,6 +9,11 @@ import {
 import { childLogger } from "../runtime/logger.js";
 
 import { mapHttpError, InfomaniakError } from "./errors.js";
+import {
+  assertResolvedUrlMatchesPath,
+  assertSafePublicRequestPath,
+  canonicalizePath,
+} from "../runtime/public-api-path.js";
 
 const log = childLogger({ module: "infomaniak/client" });
 
@@ -56,7 +61,9 @@ export class PublicApiClient {
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const url = buildUrl(PUBLIC_BASE_URL, path, options.query);
+    const safePath = assertSafePublicRequestPath(path);
+    const url = buildUrl(PUBLIC_BASE_URL, safePath, options.query);
+    assertResolvedUrlMatchesPath(url, PUBLIC_BASE_URL, safePath);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
       Accept: "application/json",
@@ -92,7 +99,9 @@ export class ManagerApiClient {
     options: RequestOptions = {},
   ): Promise<T> {
     const session = await this.ensureSession();
-    const url = buildUrl(MANAGER_BASE_URL, path, options.query);
+    const safePath = canonicalizePath(path);
+    const url = buildUrl(MANAGER_BASE_URL, safePath, options.query);
+    assertResolvedUrlMatchesPath(url, MANAGER_BASE_URL, safePath);
     const headers: Record<string, string> = {
       Cookie: `SASESSION=${session.sasession}`,
       Accept: "application/json",

@@ -33,7 +33,11 @@ describe("loadConfig", () => {
     process.env["INFOMANIAK_API_TOKEN"] = "x".repeat(40);
     const cfg = loadConfig();
     expect(cfg.INFOMANIAK_API_TOKEN.length).toBeGreaterThanOrEqual(20);
-    expect(cfg.INFOMANIAK_AUTH_MODE).toBe("auto");
+    expect(cfg.INFOMANIAK_AUTH_MODE).toBe("disabled");
+    expect(cfg.INFOMANIAK_READ_ONLY).toBe(true);
+    expect(cfg.INFOMANIAK_ALLOW_WRITES).toBe(false);
+    expect(cfg.INFOMANIAK_HUMAN_APPROVAL).toBe(false);
+    expect(cfg.INFOMANIAK_AUDIT_LOG_PATH).toMatch(/\.infomaniak-admin-mcp[/\\]audit\.jsonl$/u);
     expect(cfg.LOG_LEVEL).toBe("info");
     expect(cfg.CONFIRMATION_TTL_SECONDS).toBe(60);
     expect(cfg.RATE_LIMIT_PER_MINUTE).toBe(60);

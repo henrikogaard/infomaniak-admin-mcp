@@ -11,11 +11,11 @@ nothing changes until you approve it.
 
 ## Table of contents
 
-- [User vs Admin Scope](#user-vs-admin-scope) · [Admin Scope](#admin-scope) · [1.0 Launch Status](#10-launch-status)
+- [User vs Admin Scope](#user-vs-admin-scope) · [Admin Scope](#admin-scope) · [1.0 Launch Status](#10-launch-status) · [Breaking defaults](#breaking-defaults)
 - [Services](#services) · [Capability Matrix](#capability-matrix) · [Backend & Protocol Matrix](#backend--protocol-matrix)
 - [API Reference](#api-reference) · [Use Cases](#use-cases) · [Quick Start](#quick-start)
 - [Environment Variables](#environment-variables) · [Architecture](#architecture) · [All Tools](#all-tools)
-- [Security & Privacy](#security--privacy) · [Known Limitations](#known-limitations) · [Disclaimer](#disclaimer)
+- [Security & Privacy](#security--privacy) · [Human approval](#human-approval) · [Known Limitations](#known-limitations) · [Disclaimer](#disclaimer)
 - [Acknowledgements](#acknowledgements) · [License](#license)
 
 ## User vs Admin Scope
@@ -30,12 +30,31 @@ The full boundary list is included below.
 
 ## 1.0 Launch Status
 
-`@henrikogard/infomaniak-admin-mcp` is prepared for publication as version `1.1.0`.
+`@henrikogard/infomaniak-admin-mcp` is published as version `2.0.0`.
 
 The current tree is npm-first: TypeScript strict, Vitest tests, build,
 and the package dry-run are the release checks. It has been exercised against a
 real Infomaniak account during development, and the remaining API caveats are
 documented in the [API Reference](#api-reference) section below.
+
+## Breaking defaults
+
+Version `2.0.0` changes several defaults so a newly started server cannot mutate
+an account until the operator opts in. Existing deployments must set the
+variables below if they still need the previous behaviour.
+
+| Area | Previous default | Current default | Migration |
+|---|---|---|---|
+| Tool policy | Every registered tool was callable | Read-only. Mutating tools are hidden from `tools/list` and rejected at call time | Set `INFOMANIAK_ALLOW_WRITES=true` (or `INFOMANIAK_READ_ONLY=false`) |
+| Session-cookie auth | `INFOMANIAK_AUTH_MODE=auto` | `disabled` | Set `auto` or `manual` only if manager-private routes are required |
+| HTTP transport | No bearer token, no Host/Origin checks, any bind address | Bearer token required; Host/Origin checked; loopback bind only | Set `MCP_HTTP_TOKEN` and keep `MCP_HTTP_HOST` on loopback, or set `MCP_HTTP_ALLOW_REMOTE=true` |
+| Audit log path | `./logs/infomaniak-mcp-audit.jsonl` (cwd-relative) | `$HOME/.infomaniak-admin-mcp/audit.jsonl` | Set `INFOMANIAK_AUDIT_LOG_PATH` if you need a different location |
+| Failed audit writes | Logged to stderr; the mutation continued | Mutating calls fail closed if the audit log cannot be written | Keep the audit path writable, or set `INFOMANIAK_AUDIT_LOG_ENABLED=false` only if you accept no audit trail |
+
+Optional hardening that is off by default:
+
+- `INFOMANIAK_TOOL_ALLOW` / `INFOMANIAK_TOOL_DENY` — call-time allow and deny lists (deny wins).
+- `INFOMANIAK_HUMAN_APPROVAL=true` — applies wait for an operator command on the host. See [Human approval](#human-approval).
 
 ## Admin Scope
 
@@ -390,10 +409,10 @@ The live harness only performs read operations.
 
 Persistent audit logging is enabled by default.
 
-Default path:
+Default path (absolute, under the operator home directory):
 
 ```text
-./logs/infomaniak-mcp-audit.jsonl
+$HOME/.infomaniak-admin-mcp/audit.jsonl
 ```
 
 Each line is JSON and records the tool name, timestamp, phase, risk, whether a
@@ -443,7 +462,7 @@ Configure with:
 ```bash
 export INFOMANIAK_AUDIT_LOG_ENABLED=true
 export INFOMANIAK_AUDIT_LOG_INCLUDE_READS=true
-export INFOMANIAK_AUDIT_LOG_PATH=./logs/infomaniak-mcp-audit.jsonl
+export INFOMANIAK_AUDIT_LOG_PATH="$HOME/.infomaniak-admin-mcp/audit.jsonl"
 ```
 
 ## Services
@@ -486,7 +505,7 @@ export INFOMANIAK_AUDIT_LOG_PATH=./logs/infomaniak-mcp-audit.jsonl
 | kDrive | Infomaniak REST plus manager-private proxy | `api.infomaniak.com`, `manager.infomaniak.com/proxy/...` | Bearer token plus browser session or manual cookies | Share links, permissions, settings, users, trash, and statistics |
 | kChat | Infomaniak REST | `*.kchat.infomaniak.com` | Bearer token | Governance tools for teams, channels, members, bots, and commands |
 | Utility surfaces | Infomaniak REST | `api.infomaniak.com` | Bearer token | VPS, short URLs, Swiss Backup, and AI inventory |
-| Audit log | local JSONL | `./logs/infomaniak-mcp-audit.jsonl` | local filesystem | Append-only audit trail of tool activity |
+| Audit log | local JSONL | `$HOME/.infomaniak-admin-mcp/audit.jsonl` | local filesystem | Append-only audit trail of tool activity |
 
 ## API Reference
 
@@ -513,8 +532,9 @@ Infomaniak exposes two auth surfaces that matter for this project:
   (`SASESSION` + `X-XSRF-TOKEN`).
 
 The manager-backed routes are used only for admin workflows that the public API
-does not cover safely. No credentials are persisted by the server; it reads the
-user's local browser session or manual environment variables when needed.
+does not cover safely. Session-cookie auth is opt-in (`INFOMANIAK_AUTH_MODE=auto`
+or `manual`) and grants a full account session beyond the API token's scopes.
+No credentials are persisted by the server.
 
 ### What this project relies on
 
@@ -820,7 +840,7 @@ Tail the last 25 audit log entries.
 
 Claude can use `infomaniak_audit_log_tail` and
 `infomaniak_audit_log_search`. The default log path is
-`./logs/infomaniak-mcp-audit.jsonl`.
+`$HOME/.infomaniak-admin-mcp/audit.jsonl`.
 
 ## Architecture
 
@@ -874,8 +894,9 @@ mail, drive, DNS, hosting, kChat governance, identity, audit, and workflow.
 | Layer | Main files | Responsibility |
 |---|---|---|
 | Entry point | `src/index.ts` | Starts stdio or streamable HTTP and wires MCP request handlers. |
-| Tool handler | `src/tool-handler.ts` | Converts Zod schemas to MCP JSON Schema, dispatches tool calls, and returns structured output. |
+| Tool handler | `src/tool-handler.ts` | Converts Zod schemas to MCP JSON Schema, enforces tool policy at call time, dispatches tool calls, and returns structured output. |
 | Config | `src/config.ts` | Validates environment variables once and caches the result. |
+| Tool policy | `src/runtime/tool-policy.ts` | Read-only mode plus allow/deny lists, enforced on `tools/list` and `tools/call`. |
 | Infomaniak clients | `src/infomaniak/client.ts`, `src/infomaniak/errors.ts`, `src/infomaniak/manager-session.ts` | Public API calls, manager-session calls, typed errors, and cookie-backed manager auth. |
 | Runtime | `src/runtime/rate-limit.ts`, `src/runtime/logger.ts` | Shared rate limiting and stderr logging with secret redaction. |
 | Tool registry | `src/tools/index.ts` | Central export list for every exposed tool, grouped by admin domain. |
@@ -895,8 +916,9 @@ them deliberately.
   `SASESSION` plus `X-XSRF-TOKEN`.
 - The manager-private API is used for writes that the public surface accepts
   but does not actually process, especially web-hosting mutations.
-- OAuth scopes do not unlock the same manager-only product actions, so the MCP
-  uses the same authenticated browser session the user already has locally.
+- OAuth scopes do not unlock the same manager-only product actions. Those routes
+  require opt-in session-cookie auth (`INFOMANIAK_AUTH_MODE=auto` or `manual`),
+  which grants a full account session beyond the API token's scopes.
 
 ### 4. Confirmed writes
 
@@ -961,13 +983,18 @@ The default transport is stdio, which is the standard MCP integration path for
 Claude Desktop, Claude Code, and the local Inspector.
 
 The server also supports streamable HTTP for local/dev proxy scenarios.
-Relevant environment variables:
+HTTP mode requires a bearer token, validates `Host` and `Origin`, and binds to
+loopback unless `MCP_HTTP_ALLOW_REMOTE=true`. Relevant environment variables:
 
 - `MCP_TRANSPORT=stdio|http|streamable-http`
-- `MCP_HTTP_HOST`
+- `MCP_HTTP_HOST` (default `127.0.0.1`)
 - `MCP_HTTP_PORT`
 - `MCP_HTTP_PATH`
 - `MCP_HTTP_STATELESS`
+- `MCP_HTTP_TOKEN` (required in HTTP mode, at least 16 characters)
+- `MCP_HTTP_ALLOWED_HOSTS`
+- `MCP_HTTP_ALLOWED_ORIGINS` (required if clients send an `Origin` header)
+- `MCP_HTTP_ALLOW_REMOTE`
 
 The transport is selected at startup; no code changes are needed to switch.
 
@@ -1009,8 +1036,14 @@ Minimal local shell setup:
 
 ```bash
 export INFOMANIAK_API_TOKEN="paste-your-token-here"
-export INFOMANIAK_AUTH_MODE="auto"
 npx -y @henrikogard/infomaniak-admin-mcp
+```
+
+The server starts in **read-only** mode with session-cookie auth **disabled**.
+To allow mutating tools:
+
+```bash
+export INFOMANIAK_ALLOW_WRITES="true"
 ```
 
 Manual manager-session fallback:
@@ -1027,23 +1060,42 @@ Optional operational settings:
 export LOG_LEVEL="info"
 export CONFIRMATION_TTL_SECONDS="60"
 export RATE_LIMIT_PER_MINUTE="60"
+export INFOMANIAK_READ_ONLY="true"
+export INFOMANIAK_ALLOW_WRITES="false"
+export INFOMANIAK_TOOL_ALLOW=""
+export INFOMANIAK_TOOL_DENY=""
+export INFOMANIAK_HUMAN_APPROVAL="false"
 export INFOMANIAK_AUDIT_LOG_ENABLED="true"
 export INFOMANIAK_AUDIT_LOG_INCLUDE_READS="true"
-export INFOMANIAK_AUDIT_LOG_PATH="./logs/infomaniak-mcp-audit.jsonl"
+export INFOMANIAK_AUDIT_LOG_PATH="$HOME/.infomaniak-admin-mcp/audit.jsonl"
 ```
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `INFOMANIAK_API_TOKEN` | Yes | - | Bearer token for `api.infomaniak.com` |
-| `INFOMANIAK_AUTH_MODE` | No | `auto` | `auto` reads Chrome cookies, `manual` uses `INFOMANIAK_SASESSION` and `INFOMANIAK_XSRF_TOKEN`, `disabled` skips manager-private endpoints |
+| `INFOMANIAK_AUTH_MODE` | No | `disabled` | `disabled` skips manager-private endpoints. `manual` uses `INFOMANIAK_SASESSION` and `INFOMANIAK_XSRF_TOKEN`. `auto` reads session cookies from a local browser profile. Session-cookie auth is opt-in and grants a full account session beyond the API token's scopes. |
 | `INFOMANIAK_SASESSION` | No | - | Manager session cookie for manual mode |
 | `INFOMANIAK_XSRF_TOKEN` | No | - | Manager XSRF cookie for manual mode |
 | `LOG_LEVEL` | No | `info` | Pino log level |
 | `CONFIRMATION_TTL_SECONDS` | No | `60` | TTL for destructive-operation confirmation tokens |
 | `RATE_LIMIT_PER_MINUTE` | No | `60` | Request rate limit, capped at the Infomaniak hard limit |
+| `INFOMANIAK_READ_ONLY` | No | `true` | When true, mutating tools are hidden and rejected at call time |
+| `INFOMANIAK_ALLOW_WRITES` | No | `false` | Explicit opt-in for mutating tools (overrides read-only) |
+| `INFOMANIAK_TOOL_ALLOW` | No | empty | Comma-separated tool names. When set, only these tools are callable |
+| `INFOMANIAK_TOOL_DENY` | No | empty | Comma-separated tool names that are always blocked. Deny wins over allow |
+| `INFOMANIAK_HUMAN_APPROVAL` | No | `false` | Require an operator `approve` command before applying a planned write |
+| `INFOMANIAK_APPROVAL_DIR` | No | `$HOME/.infomaniak-admin-mcp/approvals` | Directory for pending/approved apply handles |
 | `INFOMANIAK_AUDIT_LOG_ENABLED` | No | `true` | Enable append-only audit logging |
 | `INFOMANIAK_AUDIT_LOG_INCLUDE_READS` | No | `true` | Include successful reads in the audit log |
-| `INFOMANIAK_AUDIT_LOG_PATH` | No | `./logs/infomaniak-mcp-audit.jsonl` | JSONL audit log path |
+| `INFOMANIAK_AUDIT_LOG_PATH` | No | `$HOME/.infomaniak-admin-mcp/audit.jsonl` | JSONL audit log path |
+| `MCP_TRANSPORT` | No | `stdio` | `stdio`, `http`, or `streamable-http` |
+| `MCP_HTTP_TOKEN` | HTTP only | - | Bearer token required when HTTP transport is enabled |
+| `MCP_HTTP_HOST` | No | `127.0.0.1` | HTTP bind address. Non-loopback binds require `MCP_HTTP_ALLOW_REMOTE=true` |
+| `MCP_HTTP_PORT` | No | `3000` | HTTP bind port |
+| `MCP_HTTP_PATH` | No | `/mcp` | HTTP path |
+| `MCP_HTTP_ALLOWED_HOSTS` | No | bind host:port plus loopback aliases | Allowed `Host` header values |
+| `MCP_HTTP_ALLOWED_ORIGINS` | No | empty | Allowed `Origin` values. Requests with `Origin` are rejected if this is empty |
+| `MCP_HTTP_ALLOW_REMOTE` | No | `false` | Permit binding HTTP to a non-loopback address |
 
 ## Quick Start
 
@@ -1083,19 +1135,20 @@ manager-private surfaces:
 3. Click **"Create a token"**, give it a long lifetime, copy the value.
 4. Set it in `INFOMANIAK_API_TOKEN`.
 
-#### 2. Manager session (auto, recommended)
+#### 2. Manager session (opt-in)
 
-The manager-private API does not accept Bearer tokens or OAuth. Instead, the MCP
-reads the `SASESSION` and `MANAGER-XSRF-TOKEN` cookies that your local Chrome
-already has when you are logged into [manager.infomaniak.com](https://manager.infomaniak.com).
+Session-cookie auth is **disabled by default**. It is not equivalent to the API
+token: it grants a full account session, including manager-private routes that
+are outside the token's scopes. Enable it only when you need those routes.
 
-With `INFOMANIAK_AUTH_MODE=auto` (the default), the MCP reads these cookies on
-demand using [`chrome-cookies-secure`](https://www.npmjs.com/package/chrome-cookies-secure).
-Nothing is written to disk; cookies live in memory for the duration of one
-operation.
+The manager-private API does not accept Bearer tokens or OAuth. With
+`INFOMANIAK_AUTH_MODE=auto`, the MCP reads `SASESSION` and `MANAGER-XSRF-TOKEN`
+from a local browser profile after you have signed in to
+[manager.infomaniak.com](https://manager.infomaniak.com). Cookies live in memory
+for the duration of one operation and are not written to disk.
 
-When the session expires, reload [manager.infomaniak.com](https://manager.infomaniak.com)
-in Chrome and the MCP will pick up the fresh cookies on the next call.
+When the session expires, sign in again at
+[manager.infomaniak.com](https://manager.infomaniak.com) and retry.
 
 #### 3. Manager session (manual fallback)
 
@@ -1107,9 +1160,8 @@ INFOMANIAK_SASESSION=...
 INFOMANIAK_XSRF_TOKEN=...
 ```
 
-To copy them: open Chrome DevTools on [manager.infomaniak.com](https://manager.infomaniak.com),
-Application → Cookies, copy `SASESSION` and `MANAGER-XSRF-TOKEN` (URL-encoded,
-paste as-is, the MCP decodes).
+Copy `SASESSION` and `MANAGER-XSRF-TOKEN` from the manager site's cookies
+(URL-encoded, paste as-is; the MCP decodes).
 
 ### 4. Configure your AI client
 
@@ -1124,8 +1176,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
       "command": "npx",
       "args": ["-y", "@henrikogard/infomaniak-admin-mcp"],
       "env": {
-        "INFOMANIAK_API_TOKEN": "paste-your-token-here",
-        "INFOMANIAK_AUTH_MODE": "auto"
+        "INFOMANIAK_API_TOKEN": "paste-your-token-here"
       }
     }
   }
@@ -1139,7 +1190,6 @@ Restart Claude Desktop to pick up the change.
 ```bash
 claude mcp add infomaniak \
   -e INFOMANIAK_API_TOKEN=paste-your-token-here \
-  -e INFOMANIAK_AUTH_MODE=auto \
   -- npx -y @henrikogard/infomaniak-admin-mcp
 ```
 
@@ -1210,7 +1260,7 @@ small read-only sanity pass.
 | Tool | Annotation | Purpose |
 |---|---|---|
 | `infomaniak_list_hosting_users` | read-only | FTP / SSH users on a web hosting. |
-| `infomaniak_create_hosting_user` | **destructive** | Two-phase create with `connection_type`: `ftp` (SFTP-only) or `ssh` (full shell + FTP). |
+| `infomaniak_create_hosting_user` | **destructive** | Two-phase create with `connection_type`: `ftp` (SFTP-only) or `ssh` (full shell + FTP). Pass `password`, or use `generate_password`, `password_env`, or `password_file`. |
 | `infomaniak_delete_hosting_user` | **destructive** | Two-phase revoke (files preserved). |
 
 ### DNS & DNSSEC
@@ -1232,7 +1282,7 @@ small read-only sanity pass.
 | `infomaniak_list_mailbox_filters` | read-only | Mailbox Sieve filter and script inventory for admin review. |
 | `infomaniak_list_mailbox_filter_scripts` | read-only | Focused list of advanced Sieve scripts configured on a mailbox. |
 | `infomaniak_audit_mailbox_security` | read-only | Review a mailbox for spam/security findings and recommended hardening steps. |
-| `infomaniak_create_mailbox` | **destructive** | Two-phase create with password policy enforcement. |
+| `infomaniak_create_mailbox` | **destructive** | Two-phase create. Pass `password`, or use `generate_password`, `password_env`, or `password_file` so the secret is not sent as a tool argument. |
 | `infomaniak_delete_mailbox` | **destructive** | Two-phase delete (also wipes stored mail). |
 | `infomaniak_create_mailbox_alias` | **destructive** | Two-phase add alias to a mailbox. |
 | `infomaniak_block_sender` | **destructive** | Two-phase sender block. Adds the sender to `blocked_senders` and removes it from `authorized_senders` if needed. |
@@ -1356,7 +1406,7 @@ small read-only sanity pass.
 | `infomaniak_nodejs_app_thumbnail` | read-only | Screenshot of the live page as a base64 JPEG — visual smoke test without HTTP-probing. |
 | `infomaniak_nodejs_app_action` | **destructive** | Two-phase. Start / stop / restart / build. `stop` records an undo to `start`. `build` returns the spawned job's `resource_id` + live `log_stream` to tail the output. |
 
-> All Node.js tools are **manager-private** (the public Bearer API exposes only a state-check for Node.js hostings). They require `INFOMANIAK_AUTH_MODE=auto` (Chrome cookies) or `manual` (SASESSION + MANAGER-XSRF-TOKEN env vars). See [Practical caveats](#practical-caveats-this-project-keeps-documented).
+> All Node.js tools are **manager-private** (the public Bearer API exposes only a state-check for Node.js hostings). They require opt-in session-cookie auth: `INFOMANIAK_AUTH_MODE=auto` or `manual`. See [Practical caveats](#practical-caveats-this-project-keeps-documented).
 
 ### kDrive
 | Tool | Annotation | Purpose |
@@ -1457,29 +1507,69 @@ small read-only sanity pass.
 ### Escape hatch (everything else)
 | Tool | Annotation | Purpose |
 |---|---|---|
-| `infomaniak_api_call` | **destructive** | Reach any endpoint on `api.infomaniak.com` directly. GET runs immediately, POST/PUT/PATCH/DELETE follow the two-phase commit. Refuses paths outside the documented `/{1,2,3}/...` namespace and refuses manager-private `/proxy/...` (use a typed tool). |
+| `infomaniak_api_call` | **destructive** | Reach a versioned public API endpoint on `api.infomaniak.com`. GET runs immediately. POST/PUT/PATCH/DELETE require writes to be enabled, follow two-phase commit, and are denied in read-only mode. Paths are normalized; dot-segments, encoded variants, and `/proxy` routes are rejected. |
 
 ## Known Limitations
 
 - `api.infomaniak.com` is rate-limited to 60 requests per minute. The MCP throttles automatically, so heavy bursts can queue briefly.
 - Site creation still requires `directory` to live under `/sites/`; other paths are ignored by the manager backend.
-- Manager session cookies expire, usually after a few hours or when you sign out of Chrome. Re-open [manager.infomaniak.com](https://manager.infomaniak.com) to refresh them.
+- Manager session cookies expire, usually after a few hours or when you sign out. Sign in again at [manager.infomaniak.com](https://manager.infomaniak.com) to refresh them.
 - Infomaniak rejects concurrent POSTs on the same hosting with `400 operation_in_progress`, so the MCP serializes writes per hosting.
 - WordPress installation is intentionally out of scope. Create the empty site here, then install WordPress from the manager wizard or by uploading over FTP/SSH.
 
 ## Security & Privacy
 
-- The server runs locally over stdio, so credentials stay on your machine.
+- The server defaults to **read-only**. Mutating tools are omitted from
+  `tools/list` and rejected in `tools/call`. Set `INFOMANIAK_ALLOW_WRITES=true`
+  to opt in to writes. Optional `INFOMANIAK_TOOL_ALLOW` and
+  `INFOMANIAK_TOOL_DENY` lists are also enforced at call time.
+- The server runs locally over stdio by default, so credentials stay on your
+  machine. HTTP mode requires `MCP_HTTP_TOKEN`, checks `Host` and `Origin`,
+  and refuses a non-loopback bind unless `MCP_HTTP_ALLOW_REMOTE=true`.
 - `INFOMANIAK_API_TOKEN` is read from the process environment and used only
   against `api.infomaniak.com`.
-- Manager cookies (`SASESSION`, `MANAGER-XSRF-TOKEN`) live in memory for one
-  operation and are never written to disk.
-- Persistent audit logging is opt-in through the environment variables above.
-  When enabled, the JSONL log redacts tokens, cookies, passwords, private
-  keys, certificates, and confirmation tokens.
+- Session-cookie auth (`INFOMANIAK_AUTH_MODE=auto` or `manual`) is opt-in.
+  It grants a full account session, not just the API token's scopes. Manager
+  cookies live in memory for one operation and are never written to disk.
+- Two-phase confirmation tokens are visible to the MCP client. That is not a
+  human-in-the-loop control. See [Human approval](#human-approval).
+- Mutating audit writes fail closed: if the JSONL log cannot be written, the
+  mutation does not proceed. Secrets nested under non-matching keys are
+  redacted, including JSON string payloads.
 - Read the logs with `infomaniak_audit_log_tail` and
   `infomaniak_audit_log_search`. The default path is
-  `./logs/infomaniak-mcp-audit.jsonl`.
+  `$HOME/.infomaniak-admin-mcp/audit.jsonl`.
+- Mailbox and FTP/SSH create tools accept `generate_password`, `password_env`,
+  or `password_file` as alternatives to passing a password as a tool argument.
+  Generated passwords are returned once on apply.
+
+### Human approval
+
+Two-phase plan/apply is a stale-state guard, not an out-of-band human check.
+The plan response includes a handle that the same client can send back on the
+next call. A prompt-injected agent that can call tools twice can therefore
+plan and apply without an operator.
+
+Set `INFOMANIAK_HUMAN_APPROVAL=true` when writes are enabled and the MCP
+client should not be able to apply on its own. In that mode:
+
+1. The plan still returns a handle (`confirmation_token`).
+2. Apply fails until an operator on the **host running the server** runs
+   `infomaniak-admin-mcp approve <handle>` (or `pending` to list waits).
+3. After that file-based approval, the original client can apply that plan
+   until the confirmation TTL expires.
+4. Undo's inner reversing call is completed in-process after the outer undo
+   is confirmed, so it does not wait for a second operator command.
+
+This is a local filesystem channel (`INFOMANIAK_APPROVAL_DIR`). Anyone who
+can write that directory can approve. It does not protect against a malicious
+operator, a compromised host, or an apply that is issued after the operator
+has approved that specific plan. Prefer read-only mode when the client is
+untrusted.
+
+`infomaniak_undo` routes reversals through the same audited, policy-checked
+path as a normal tool call. A history entry is marked undone only after the
+reversing tool actually applied.
 
 ## Disclaimer
 

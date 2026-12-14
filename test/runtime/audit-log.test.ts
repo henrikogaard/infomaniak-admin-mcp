@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,7 @@ import { _resetConfigCache } from "../../src/config.js";
 import {
   auditToolExecution,
   readAuditLog,
+  sanitizeForAudit,
 } from "../../src/runtime/audit-log.js";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -118,6 +119,60 @@ describe("persistent audit log", () => {
     );
     expect(entries[1]?.confirmed).toBe(true);
     expect(entries[4]?.error?.message).toBe("API refused the change");
+  });
+
+  it("redacts secrets nested under non-matching keys and inside JSON strings", () => {
+    const sanitized = sanitizeForAudit({
+      wrapper: {
+        settings: {
+          smtp_password: "hunter2",
+          nested: [{ api_token: "abc123" }],
+        },
+      },
+      payload: JSON.stringify({ password: "nested-secret" }),
+      note: "safe",
+    });
+    expect(JSON.stringify(sanitized)).not.toContain("hunter2");
+    expect(JSON.stringify(sanitized)).not.toContain("abc123");
+    expect(JSON.stringify(sanitized)).not.toContain("nested-secret");
+    expect(sanitized).toMatchObject({
+      wrapper: {
+        settings: {
+          smtp_password: "[REDACTED]",
+          nested: [{ api_token: "[REDACTED]" }],
+        },
+      },
+      note: "safe",
+    });
+  });
+
+  it("fails closed when a mutating audit write cannot be persisted", async () => {
+    const blocked = join(directory, "not-a-directory");
+    writeFileSync(blocked, "not a dir");
+    process.env["INFOMANIAK_AUDIT_LOG_PATH"] = join(blocked, "audit.jsonl");
+    _resetConfigCache();
+
+    let executed = false;
+    await expect(
+      auditToolExecution(
+        {
+          name: "infomaniak_delete_mailbox",
+          description: "Delete mailbox. Two-phase confirmation.",
+          annotations: { readOnlyHint: false, destructiveHint: true },
+          capability: {
+            scope: "admin",
+            risk: "destructive",
+            confirmationRequired: true,
+          },
+        },
+        { mailbox_name: "info@example.com", confirmation_token: "token" },
+        async () => {
+          executed = true;
+          return { status: "applied" };
+        },
+      ),
+    ).rejects.toThrow(/Audit log write failed/u);
+    expect(executed).toBe(false);
   });
 
   it("can skip read-only success events while still logging failures", async () => {

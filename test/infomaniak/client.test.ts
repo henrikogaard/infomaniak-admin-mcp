@@ -35,4 +35,14 @@ describe("PublicApiClient query encoding", () => {
     expect(url.searchParams.getAll("files")).toEqual(["10", "20"]);
     expect(url.searchParams.get("lang")).toBe("en");
   });
+
+  it("rejects public API paths that resolve outside the versioned namespace", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new Error("fetch should not run");
+    }) as typeof fetch;
+
+    await expect(
+      new PublicApiClient("test-token").request("GET", "/1/../proxy/x"),
+    ).rejects.toThrow(/dot segments|proxy|safe public API/i);
+  });
 });

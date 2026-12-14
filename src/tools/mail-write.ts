@@ -6,6 +6,11 @@ import {
   mintConfirmationToken,
 } from "../runtime/confirmation-store.js";
 import { recordHistory } from "../runtime/history.js";
+import {
+  PasswordSourceFields,
+  refinePasswordSources,
+  resolvePassword,
+} from "../runtime/secret-input.js";
 
 import { defineTool } from "./types.js";
 
@@ -28,19 +33,12 @@ const CreateMailboxInput = z.object({
     .describe(
       "Local part of the mailbox WITHOUT the @domain (e.g. 'info', NOT 'info@example.com'). Lowercase alphanumeric with dots, underscores or dashes; 1-64 chars.",
     ),
-  password: z
-    .string()
-    .min(8)
-    .regex(/[a-z]/, "password must contain at least one lowercase letter")
-    .regex(/[A-Z]/, "password must contain at least one uppercase letter")
-    .regex(/\d/, "password must contain at least one digit")
-    .regex(
-      /[^A-Za-z0-9]/,
-      "password must contain at least one special character",
-    )
-    .describe(
-      "Initial mailbox password. Infomaniak policy: ≥ 8 chars, at least one lowercase, one uppercase, one digit and one special character. NEVER appears in the plan response — only in the apply call.",
-    ),
+  password: PasswordSourceFields.password.describe(
+    "Initial mailbox password. Prefer generate_password, password_env, or password_file so the secret is not passed as a tool argument. Policy: ≥ 8 chars, lowercase, uppercase, digit, special character. Never appears in the plan response.",
+  ),
+  password_env: PasswordSourceFields.password_env,
+  password_file: PasswordSourceFields.password_file,
+  generate_password: PasswordSourceFields.generate_password,
   description: z
     .string()
     .max(255)
@@ -55,6 +53,8 @@ const CreateMailboxInput = z.object({
     .describe(
       "Token from the prior plan response. Required on the apply phase only.",
     ),
+}).superRefine((value, ctx) => {
+  refinePasswordSources(value, ctx);
 });
 
 const CreateMailboxOutput = z.union([
@@ -74,13 +74,17 @@ const CreateMailboxOutput = z.union([
     mailbox_name: z.string(),
     mail_hosting_id: z.number(),
     message: z.string(),
+    initial_password: z
+      .string()
+      .optional()
+      .describe("Returned only when generate_password was true."),
   }),
 ]);
 
 export const createMailboxTool = defineTool({
   name: "infomaniak_create_mailbox",
   description:
-    "Create a new mailbox on a mail hosting. Two-phase commit: plan + token first, then apply with token. The password never appears in the plan output.",
+    "Create a new mailbox on a mail hosting. Two-phase commit: plan + token first, then apply with token. Pass a password, or use generate_password / password_env / password_file so the secret is not sent as a tool argument. Generated passwords are returned once on apply and never appear in the plan.",
   inputSchema: CreateMailboxInput,
   outputSchema: CreateMailboxOutput,
   annotations: {
@@ -135,9 +139,10 @@ export const createMailboxTool = defineTool({
       );
     }
     const client = new PublicApiClient();
+    const resolved = resolvePassword(input, "mailbox");
     const payload: Record<string, unknown> = {
       mailbox_name: input.mailbox_name,
-      password: input.password,
+      password: resolved.password,
     };
     if (input.description !== undefined) {
       payload["description"] = input.description;
@@ -172,6 +177,7 @@ export const createMailboxTool = defineTool({
       mailbox_name: input.mailbox_name,
       mail_hosting_id: input.mail_hosting_id,
       message: `✅ Mailbox \`${input.mailbox_name}\` created.`,
+      ...(resolved.generated ? { initial_password: resolved.password } : {}),
     };
   },
 });
