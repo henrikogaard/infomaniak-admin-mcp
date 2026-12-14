@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import {
   mintConfirmationToken,
@@ -9,6 +9,7 @@ import {
   listHistory,
   markUndone,
 } from "../runtime/history.js";
+import { runReversingTool } from "../runtime/undo.js";
 
 import { defineTool } from "./types.js";
 
@@ -161,8 +162,7 @@ export const undoTool = defineTool({
       );
     }
 
-    // Undo uses its own confirmation and then calls the reversing tool directly.
-    const undoResult = await undoTarget.handler(entry.undo.params);
+    const undoResult = await runReversingTool(undoTarget, entry.undo.params);
     markUndone(input.history_id);
 
     return {
@@ -170,7 +170,7 @@ export const undoTool = defineTool({
       history_id: input.history_id,
       undo_tool: entry.undo.tool,
       undo_result: undoResult,
-      message: `✅ Undo dispatched to ${entry.undo.tool}. Note: if that tool itself uses a two-phase commit, you may need to confirm its plan separately.`,
+      message: `✅ Undo applied via ${entry.undo.tool}.`,
     };
   },
 });

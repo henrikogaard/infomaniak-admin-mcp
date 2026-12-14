@@ -1,4 +1,11 @@
-import { z } from "zod";
+import { isAbsolute } from "node:path";
+
+import { z } from "zod/v3";
+
+import {
+  defaultAuditLogPath,
+  defaultPasswordFileDir,
+} from "./runtime/data-dir.js";
 
 const BooleanEnvSchema = z
   .union([z.boolean(), z.enum(["true", "false", "1", "0", "yes", "no"])])
@@ -9,12 +16,26 @@ const BooleanEnvSchema = z
     return value === "true" || value === "1" || value === "yes";
   });
 
+const CsvEnvSchema = z
+  .string()
+  .optional()
+  .transform((value) =>
+    value
+      ? value
+          .split(",")
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0)
+      : [],
+  );
+
 const ConfigSchema = z.object({
   INFOMANIAK_API_TOKEN: z
     .string()
     .min(20, "INFOMANIAK_API_TOKEN looks too short"),
 
-  INFOMANIAK_AUTH_MODE: z.enum(["auto", "manual", "disabled"]).default("auto"),
+  INFOMANIAK_AUTH_MODE: z
+    .enum(["auto", "manual", "disabled"])
+    .default("disabled"),
 
   INFOMANIAK_SASESSION: z.string().optional(),
 
@@ -40,7 +61,24 @@ const ConfigSchema = z.object({
   INFOMANIAK_AUDIT_LOG_PATH: z
     .string()
     .min(1)
-    .default("./logs/infomaniak-mcp-audit.jsonl"),
+    .default(defaultAuditLogPath()),
+
+  INFOMANIAK_READ_ONLY: BooleanEnvSchema.default(true),
+
+  INFOMANIAK_ALLOW_WRITES: BooleanEnvSchema.default(false),
+
+  INFOMANIAK_TOOL_ALLOW: CsvEnvSchema,
+
+  INFOMANIAK_TOOL_DENY: CsvEnvSchema,
+
+  INFOMANIAK_HUMAN_APPROVAL: BooleanEnvSchema.default(false),
+
+  INFOMANIAK_PASSWORD_ENV_ALLOW: CsvEnvSchema,
+
+  INFOMANIAK_PASSWORD_FILE_DIR: z
+    .string()
+    .refine(isAbsolute, "Use an absolute password file directory")
+    .default(defaultPasswordFileDir()),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -63,9 +101,8 @@ export function loadConfig(): Config {
         issues,
         "",
         "How to set them:",
-        "  • Claude Desktop / Claude Code: add them to the `env` block of your MCP server entry in",
-        "    `claude_desktop_config.json` (or `~/.claude.json` for Claude Code).",
-        "    See: README.md#configure-claude-desktop in this repository.",
+        "  • MCP client: add them to the `env` block of your MCP server entry.",
+        "    See: README.md#environment-variables in this repository.",
         "  • From a shell: export INFOMANIAK_API_TOKEN=... before running the server.",
         "",
         "Get an API token at: https://manager.infomaniak.com/v3/api-token",

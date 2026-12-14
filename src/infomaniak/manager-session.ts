@@ -18,7 +18,7 @@ export async function loadManagerSession(): Promise<ManagerSession> {
     throw new InfomaniakAuthError({
       message: "Manager-private operations are disabled",
       actionable:
-        "Set INFOMANIAK_AUTH_MODE=auto (or manual) in your MCP client env block or shell environment.",
+        "Session-cookie auth is opt-in. Set INFOMANIAK_AUTH_MODE=manual with INFOMANIAK_SASESSION and INFOMANIAK_XSRF_TOKEN, or INFOMANIAK_AUTH_MODE=auto to read a local browser profile. Session-cookie auth grants a full account session beyond the API token's scopes.",
     });
   }
 
@@ -28,7 +28,7 @@ export async function loadManagerSession(): Promise<ManagerSession> {
         message: "Manual auth selected but credentials are missing",
         actionable:
           "Set both INFOMANIAK_SASESSION and INFOMANIAK_XSRF_TOKEN in your environment, " +
-          "or switch to INFOMANIAK_AUTH_MODE=auto for automatic Chrome extraction.",
+          "or switch to INFOMANIAK_AUTH_MODE=auto to read a local browser profile. That grants a full account session beyond the API token's scopes.",
       });
     }
     return {
@@ -39,10 +39,10 @@ export async function loadManagerSession(): Promise<ManagerSession> {
     };
   }
 
-  return loadSessionFromChrome();
+  return loadSessionFromLocalProfile();
 }
 
-async function loadSessionFromChrome(): Promise<ManagerSession> {
+async function loadSessionFromLocalProfile(): Promise<ManagerSession> {
   const { default: chrome } = await import("chrome-cookies-secure");
 
   const profileOverride =
@@ -68,12 +68,11 @@ async function loadSessionFromChrome(): Promise<ManagerSession> {
       }
     },
   ).catch((err: unknown) => {
-    log.error({ err }, "Failed to read Chrome cookies");
+    log.error({ err }, "Failed to read local browser profile cookies");
     throw new InfomaniakAuthError({
-      message: "Could not read Chrome cookies",
+      message: "Could not read session cookies from the local browser profile",
       actionable:
-        "Make sure Chrome is installed and you have at least once opened https://manager.infomaniak.com. " +
-        "On macOS, you may need to grant Keychain access. " +
+        "Sign in to https://manager.infomaniak.com in a local browser profile, then retry. " +
         "Alternatively, switch to INFOMANIAK_AUTH_MODE=manual and set the manager cookies as environment variables.",
       cause: err,
     });
@@ -84,15 +83,15 @@ async function loadSessionFromChrome(): Promise<ManagerSession> {
 
   if (!sasession || !xsrfRaw) {
     throw new InfomaniakAuthError({
-      message: "Required Infomaniak cookies not found in Chrome",
+      message: "Required session cookies were not found in the local browser profile",
       actionable:
-        "Open https://manager.infomaniak.com in Chrome and log in. Then retry. " +
+        "Open https://manager.infomaniak.com in a local browser profile and sign in. Then retry. " +
         "If the problem persists, switch to INFOMANIAK_AUTH_MODE=manual.",
     });
   }
 
   log.debug(
-    { source: "chrome", hasSasession: true, hasXsrf: true },
+    { source: "local-profile", hasSasession: true, hasXsrf: true },
     "Manager session loaded",
   );
 

@@ -20,7 +20,7 @@ describe("mapHttpError", () => {
       ctx,
     );
     expect(err).toBeInstanceOf(InfomaniakAuthError);
-    expect(err.actionable).toMatch(/token|cookie|chrome/i);
+    expect(err.actionable).toMatch(/token|session-cookie|manual/i);
   });
 
   it("maps 403 forbidden to InfomaniakAuthError with elevated-session hint", () => {

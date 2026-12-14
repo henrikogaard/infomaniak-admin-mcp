@@ -104,7 +104,7 @@ export function mapHttpError(
     return new InfomaniakAuthError({
       message: `Authorization required for ${context.method} ${context.path}`,
       actionable:
-        "Make sure your token is valid and you are logged into manager.infomaniak.com in Chrome (auto mode), or refresh INFOMANIAK_SASESSION (manual mode).",
+        "Make sure your token is valid. If this is a manager-private route, enable opt-in session-cookie auth (INFOMANIAK_AUTH_MODE=auto or manual) and refresh the session.",
       status,
       code: code ?? undefined,
       details: baseDetails,

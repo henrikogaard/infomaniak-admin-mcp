@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import type { z } from "zod/v3";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
@@ -6,6 +6,11 @@ import { InfomaniakError } from "./infomaniak/errors.js";
 import type { ToolDefinition } from "./tools/types.js";
 import { auditToolExecution } from "./runtime/audit-log.js";
 import { logger } from "./runtime/logger.js";
+import {
+  ToolPolicyError,
+  assertToolAllowed,
+  filterToolsForClient,
+} from "./runtime/tool-policy.js";
 
 export type ToolResult = CallToolResult;
 
@@ -21,6 +26,12 @@ export function toolForClient(tool: ToolDefinition): Record<string, unknown> {
   };
 }
 
+export function listToolsForClient(
+  registry: ReadonlyArray<ToolDefinition>,
+): Record<string, unknown>[] {
+  return filterToolsForClient(registry).map(toolForClient);
+}
+
 export async function runTool(
   registry: ReadonlyArray<ToolDefinition>,
   name: string,
@@ -33,6 +44,7 @@ export async function runTool(
   }
 
   try {
+    assertToolAllowed(tool);
     const parsed = tool.inputSchema.parse(args ?? {});
     const result = await auditToolExecution(tool, parsed, () =>
       tool.handler(parsed),
@@ -43,6 +55,9 @@ export async function runTool(
       structuredContent: result as Record<string, unknown>,
     };
   } catch (err) {
+    if (err instanceof ToolPolicyError) {
+      return errorResult(`❌ ${err.message}`);
+    }
     if (err instanceof InfomaniakError) {
       return err.toToolError();
     }

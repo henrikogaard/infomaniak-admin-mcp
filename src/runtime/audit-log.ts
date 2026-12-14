@@ -48,7 +48,8 @@ export interface AuditReadOptions {
 }
 
 const SECRET_KEY_PATTERN =
-  /(?:token|authorization|cookie|sasession|xsrf|password|secret|private[_-]?key|certificate|credential)/iu;
+  /(?:token|authorization|cookie|sasession|xsrf|passwd|password|passphrase|secret|private[_-]?key|certificate|credential)/iu;
+const PEM_PATTERN = /-----BEGIN [A-Z0-9-]*PRIVATE KEY-----/u;
 const MAX_STRING_LENGTH = 500;
 const MAX_ARRAY_ITEMS = 20;
 const MAX_OBJECT_KEYS = 50;
@@ -65,6 +66,7 @@ export async function auditToolExecution<T>(
   const config = loadConfig();
   const capability = getToolCapability(tool as ToolDefinition);
   const confirmationTokenPresent = hasConfirmationToken(input);
+  const mutating = capability.risk !== "read";
   const shouldLogReadSuccess =
     capability.risk !== "read" || config.INFOMANIAK_AUDIT_LOG_INCLUDE_READS;
   const start = Date.now();
@@ -73,19 +75,22 @@ export async function auditToolExecution<T>(
     return await execute();
   }
 
-  if (confirmationTokenPresent && capability.risk !== "read") {
-    await appendAuditEntry({
-      id: randomUUID(),
-      ts: new Date().toISOString(),
-      tool: tool.name,
-      phase: "apply_attempt",
-      risk: capability.risk,
-      scope: capability.scope,
-      status: "attempt",
-      confirmed: true,
-      confirmation_token_present: true,
-      input: sanitizeForAudit(input),
-    });
+  if (confirmationTokenPresent && mutating) {
+    await appendAuditEntry(
+      {
+        id: randomUUID(),
+        ts: new Date().toISOString(),
+        tool: tool.name,
+        phase: "apply_attempt",
+        risk: capability.risk,
+        scope: capability.scope,
+        status: "attempt",
+        confirmed: true,
+        confirmation_token_present: true,
+        input: sanitizeForAudit(input),
+      },
+      true,
+    );
   }
 
   try {
@@ -96,37 +101,47 @@ export async function auditToolExecution<T>(
       confirmationTokenPresent,
     );
     if (shouldLogReadSuccess || phase !== "read") {
-      await appendAuditEntry({
-        id: randomUUID(),
-        ts: new Date().toISOString(),
-        tool: tool.name,
-        phase,
-        risk: capability.risk,
-        scope: capability.scope,
-        status: "success",
-        confirmed: confirmationTokenPresent,
-        confirmation_token_present: confirmationTokenPresent,
-        input: sanitizeForAudit(input),
-        result_summary: summarizeResult(result),
-        duration_ms: Date.now() - start,
-      });
+      await appendAuditEntry(
+        {
+          id: randomUUID(),
+          ts: new Date().toISOString(),
+          tool: tool.name,
+          phase,
+          risk: capability.risk,
+          scope: capability.scope,
+          status: "success",
+          confirmed: confirmationTokenPresent,
+          confirmation_token_present: confirmationTokenPresent,
+          input: sanitizeForAudit(input),
+          result_summary: summarizeResult(result),
+          duration_ms: Date.now() - start,
+        },
+        mutating,
+      );
     }
     return result;
   } catch (error) {
-    await appendAuditEntry({
-      id: randomUUID(),
-      ts: new Date().toISOString(),
-      tool: tool.name,
-      phase: "failed",
-      risk: capability.risk,
-      scope: capability.scope,
-      status: "error",
-      confirmed: confirmationTokenPresent,
-      confirmation_token_present: confirmationTokenPresent,
-      input: sanitizeForAudit(input),
-      error: serializeError(error),
-      duration_ms: Date.now() - start,
-    });
+    try {
+      await appendAuditEntry(
+        {
+          id: randomUUID(),
+          ts: new Date().toISOString(),
+          tool: tool.name,
+          phase: "failed",
+          risk: capability.risk,
+          scope: capability.scope,
+          status: "error",
+          confirmed: confirmationTokenPresent,
+          confirmation_token_present: confirmationTokenPresent,
+          input: sanitizeForAudit(input),
+          error: serializeError(error),
+          duration_ms: Date.now() - start,
+        },
+        false,
+      );
+    } catch (auditError) {
+      log.error({ err: auditError }, "Failed to record mutation failure in audit log");
+    }
     throw error;
   }
 }
@@ -151,13 +166,21 @@ export function auditLogPath(): string {
   return resolve(loadConfig().INFOMANIAK_AUDIT_LOG_PATH);
 }
 
-async function appendAuditEntry(entry: AuditLogEntry): Promise<void> {
+async function appendAuditEntry(
+  entry: AuditLogEntry,
+  failClosed: boolean,
+): Promise<void> {
   const path = auditLogPath();
   try {
     await mkdir(dirname(path), { recursive: true });
     await appendFile(path, `${JSON.stringify(entry)}\n`, "utf8");
   } catch (error) {
     log.error({ err: error, path }, "Failed to append MCP audit log entry");
+    if (failClosed) {
+      throw new Error(
+        `Audit log write failed; refusing to continue a mutating operation. Path: ${path}`,
+      );
+    }
   }
 }
 
@@ -293,11 +316,28 @@ function summarizeResult(result: unknown): unknown {
   return summary;
 }
 
-function sanitizeForAudit(value: unknown, key = ""): unknown {
+export function sanitizeForAudit(value: unknown, key = ""): unknown {
   if (SECRET_KEY_PATTERN.test(key)) {
     return "[REDACTED]";
   }
   if (typeof value === "string") {
+    if (PEM_PATTERN.test(value)) {
+      return "[REDACTED]";
+    }
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (typeof parsed === "object" && parsed !== null) {
+          return sanitizeForAudit(parsed, key);
+        }
+      } catch {
+        // Keep the original string when it is not JSON.
+      }
+    }
     return value.length > MAX_STRING_LENGTH
       ? `${value.slice(0, MAX_STRING_LENGTH)}...[TRUNCATED]`
       : value;
@@ -308,7 +348,7 @@ function sanitizeForAudit(value: unknown, key = ""): unknown {
   if (Array.isArray(value)) {
     const items = value
       .slice(0, MAX_ARRAY_ITEMS)
-      .map((item) => sanitizeForAudit(item));
+      .map((item) => sanitizeForAudit(item, key));
     if (value.length > MAX_ARRAY_ITEMS) {
       items.push(`[${value.length - MAX_ARRAY_ITEMS} more item(s) truncated]`);
     }

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
 import { ProductSchema, SiteSchema } from "../schemas/infomaniak.js";

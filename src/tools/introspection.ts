@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { capabilitySortWeight, getToolCapability } from "./capabilities.js";
 import { defineTool } from "./types.js";

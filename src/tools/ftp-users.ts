@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
 import {
@@ -6,6 +6,12 @@ import {
   mintConfirmationToken,
 } from "../runtime/confirmation-store.js";
 import { recordHistory } from "../runtime/history.js";
+import {
+  PasswordSourceFields,
+  passwordSourceFingerprint,
+  refinePasswordSources,
+  resolvePassword,
+} from "../runtime/secret-input.js";
 
 import { defineTool } from "./types.js";
 
@@ -78,15 +84,12 @@ const CreateInput = z.object({
     .describe(
       "User login WITHOUT the hosting prefix (e.g. 'audit', not 'q387gx_audit'). Alphanumeric + underscore/dash only, 1-32 chars. Infomaniak prepends the hosting prefix automatically.",
     ),
-  password: z
-    .string()
-    .min(8)
-    .regex(/[a-z]/, "password must contain at least one lowercase letter")
-    .regex(/[A-Z]/, "password must contain at least one uppercase letter")
-    .regex(/\d/, "password must contain at least one digit")
-    .describe(
-      "User password. Minimum 8 chars with at least one lowercase, one uppercase, one digit. Special character recommended but not required.",
-    ),
+  password: PasswordSourceFields.password.describe(
+    "User password. Prefer generate_password, password_env, or password_file so the secret is not passed as a tool argument. Minimum 8 chars with lowercase, uppercase, and a digit.",
+  ),
+  password_env: PasswordSourceFields.password_env,
+  password_file: PasswordSourceFields.password_file,
+  generate_password: PasswordSourceFields.generate_password,
   connection_type: ConnectionTypeSchema.default("ftp").describe(
     "Access level. `ssh` = full shell + FTP/SFTP, `ftp` = SFTP-only (no interactive shell). Default `ftp` (safer).",
   ),
@@ -103,6 +106,8 @@ const CreateInput = z.object({
     .describe(
       "Token from the prior plan response. Required on the apply phase only.",
     ),
+}).superRefine((value, ctx) => {
+  refinePasswordSources(value, ctx);
 });
 
 const CreateOutput = z.union([
@@ -122,13 +127,17 @@ const CreateOutput = z.union([
     status: z.literal("applied"),
     login: z.string(),
     message: z.string(),
+    initial_password: z
+      .string()
+      .optional()
+      .describe("Returned only when generate_password was true."),
   }),
 ]);
 
 export const createHostingUserTool = defineTool({
   name: "infomaniak_create_hosting_user",
   description:
-    "Create a new FTP / SSH user on a web hosting. Two-phase commit. Connection types: `ftp` (SFTP-only, no shell) or `ssh` (full shell + FTP). The password follows Infomaniak's default policy.",
+    "Create a new FTP / SSH user on a web hosting. Two-phase commit. Connection types: `ftp` (SFTP-only, no shell) or `ssh` (full shell + FTP). Pass a password, or use generate_password / password_env / password_file so the secret is not sent as a tool argument.",
   inputSchema: CreateInput,
   outputSchema: CreateOutput,
   annotations: {
@@ -144,6 +153,7 @@ export const createHostingUserTool = defineTool({
       login: input.login,
       connection_type: input.connection_type,
       home_directory: input.home_directory,
+      password_source: passwordSourceFingerprint(input),
     });
     if (!input.confirmation_token) {
       const { token, expiresAt } = mintConfirmationToken(fingerprint);
@@ -176,6 +186,7 @@ export const createHostingUserTool = defineTool({
       );
     }
     const client = new PublicApiClient();
+    const resolved = resolvePassword(input, "hosting_user");
     await client.request<unknown>(
       "POST",
       `/1/web_hostings/${input.hosting_id}/users`,
@@ -183,7 +194,7 @@ export const createHostingUserTool = defineTool({
         body: {
           connection_type: input.connection_type,
           login: input.login,
-          password: input.password,
+          password: resolved.password,
           home_directory: input.home_directory,
         },
       },
@@ -208,6 +219,7 @@ export const createHostingUserTool = defineTool({
       status: "applied" as const,
       login: input.login,
       message: `✅ User \`${input.login}\` created on hosting ${input.hosting_id}.`,
+      ...(resolved.generated ? { initial_password: resolved.password } : {}),
     };
   },
 });

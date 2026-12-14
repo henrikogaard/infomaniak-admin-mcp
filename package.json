@@ -1,6 +1,6 @@
 {
   "name": "@henrikogard/infomaniak-admin-mcp",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Admin-focused Infomaniak MCP server with mail security and admin, account governance, kDrive/domain audits, persistent audit logging and confirmed writes",
   "license": "MIT",
   "author": "Henrik Øgård",
@@ -43,7 +43,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=22.9.0"
   },
   "publishConfig": {
     "access": "public"
@@ -58,14 +58,14 @@
     "prepublishOnly": "npm run typecheck && npm test"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.4",
-    "chrome-cookies-secure": "^3.0.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "chrome-cookies-secure": "^4.0.0",
     "pino": "^9.5.0",
-    "zod": "^3.23.8",
+    "zod": "^4.6.7",
     "zod-to-json-schema": "^3.23.5"
   },
   "overrides": {
-    "tar": "^7.4.3",
+    "tar": "^8.0.2",
     "@tootallnate/once": "^3.0.1",
     "esbuild": "^0.25.0",
     "vite": "^6.4.2",
@@ -74,7 +74,7 @@
   "devDependencies": {
     "@types/node": "^22.19.20",
     "typescript": "^5.7.2",
-    "vitest": "^3.2.6"
+    "vitest": "^4.1.11"
   },
   "mcpName": "infomaniak-admin-mcp"
 }

@@ -1,23 +1,34 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
 import {
   consumeConfirmationToken,
   mintConfirmationToken,
 } from "../runtime/confirmation-store.js";
+import {
+  UnsafeApiPathError,
+  normalizePublicApiPath,
+} from "../runtime/public-api-path.js";
+import { assertWritesAllowed } from "../runtime/tool-policy.js";
 
 import { defineTool } from "./types.js";
 
 const HttpMethodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
-const PathSchema = z
-  .string()
-  .min(2)
-  .startsWith("/", "path must begin with '/'")
-  .regex(
-    /^\/\d+\/[A-Za-z0-9_/.{}-]+$/,
-    "path must look like /<version>/<route>, e.g. '/1/profile' or '/2/zones/example.com/records'",
-  );
+const PathSchema = z.string().min(2).transform((path, ctx) => {
+  try {
+    return normalizePublicApiPath(path);
+  } catch (error) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        error instanceof UnsafeApiPathError
+          ? error.message
+          : "path is not a safe public API route",
+    });
+    return z.NEVER;
+  }
+});
 
 const ApiCallInput = z.object({
   method: HttpMethodSchema,
@@ -51,7 +62,7 @@ const ApiCallOutput = z.union([
 export const apiCallTool = defineTool({
   name: "infomaniak_api_call",
   description:
-    "Escape hatch: call ANY Infomaniak public API endpoint (api.infomaniak.com) when no dedicated tool exists. GET runs immediately. POST/PUT/PATCH/DELETE follow the two-phase commit pattern. Manager-private (/proxy/...) endpoints are NOT reachable through this tool — use a typed tool instead.",
+    "Escape hatch: call ANY Infomaniak public API endpoint (api.infomaniak.com) when no dedicated tool exists. GET runs immediately. POST/PUT/PATCH/DELETE follow the two-phase commit pattern and are denied unless writes are enabled. Manager-private (/proxy/...) endpoints are NOT reachable through this tool — use a typed tool instead. Paths are normalized; dot-segments and encoded variants are rejected.",
   inputSchema: ApiCallInput,
   outputSchema: ApiCallOutput,
   annotations: {
@@ -62,6 +73,9 @@ export const apiCallTool = defineTool({
   },
   handler: async (input) => {
     const isReadOnly = input.method === "GET";
+    if (!isReadOnly) {
+      assertWritesAllowed("infomaniak_api_call");
+    }
     const fingerprint = JSON.stringify({
       tool: "infomaniak_api_call",
       method: input.method,
@@ -70,7 +84,6 @@ export const apiCallTool = defineTool({
       body: input.body ?? null,
     });
 
-    // Plan write calls before they run.
     if (!isReadOnly && !input.confirmation_token) {
       const { token, expiresAt } = mintConfirmationToken(fingerprint);
       return {
@@ -104,7 +117,6 @@ export const apiCallTool = defineTool({
       };
     }
 
-    // Reads run now; writes run after confirmation.
     if (!isReadOnly) {
       if (!input.confirmation_token) {
         throw new Error(

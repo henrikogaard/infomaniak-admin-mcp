@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { InfomaniakNotFoundError } from "../infomaniak/errors.js";
 import { PublicApiClient } from "../infomaniak/client.js";

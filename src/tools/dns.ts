@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 import { PublicApiClient } from "../infomaniak/client.js";
 import { DnsRecordSchema, DnsRecordTypeSchema } from "../schemas/infomaniak.js";
