@@ -1547,6 +1547,21 @@ small read-only sanity pass.
 
 ## Security & Privacy
 
+A read can reveal other people's account details, session history and sharing
+links. Your MCP client can retain results or send them to its model provider
+even when writes are disabled. Check the client's history, provider and
+retention settings before connecting a tenant. Restrict tools and account
+access to the task you are authorised to perform.
+
+The local audit log includes reads by default. Even filtered entries can reveal
+which accounts were accessed and when. Restrict access, set a rotation and
+deletion schedule and include backups in it. Removing an account from the
+tenant does not clear copies in client history or the audit log.
+
+The [MIT license](LICENSE) covers the software. Check the separate terms for
+the services and model you use. Keep real account records, credentials,
+generated passwords and audit extracts out of public issue reports.
+
 - The server defaults to **read-only**. Mutating tools are omitted from
   `tools/list` and rejected in `tools/call`. Set `INFOMANIAK_ALLOW_WRITES=true`
   to opt in to writes. Optional `INFOMANIAK_TOOL_ALLOW` and
